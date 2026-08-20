@@ -25,8 +25,13 @@ describe('removeKey', () => {
 
 describe('amountStrToFen', () => {
   it('空串为 0', () => expect(amountStrToFen('')).toBe(0))
+  it('点号串为 0', () => expect(amountStrToFen('.')).toBe(0))
+  it('非法字符串为 0', () => expect(amountStrToFen('abc')).toBe(0))
+  it('0 为 0', () => expect(amountStrToFen('0')).toBe(0))
+  it('负数为 0', () => expect(amountStrToFen('-5')).toBe(0))
   it('12.3 转为 1230 分', () => expect(amountStrToFen('12.3')).toBe(1230))
   it('12.345 四舍五入', () => expect(amountStrToFen('12.345')).toBe(1235))
+  it('1.005 精确四舍五入为 101 分', () => expect(amountStrToFen('1.005')).toBe(101))
   it('整数', () => expect(amountStrToFen('3')).toBe(300))
 })
 

@@ -20,9 +20,12 @@ export function removeKey(cur: string): string {
 
 export function amountStrToFen(s: string): number {
   if (s === '' || s === '.') return 0
-  const n = Number(s)
-  if (!Number.isFinite(n) || n <= 0) return 0
-  return Math.round(n * 100)
+  // 十进制精确解析并舍入到分；浮点乘法对部分三位小数会静默少算 1 分（如 1.005*100=100.499…）
+  const m = /^(\d+)(?:\.(\d*))?$/.exec(s)
+  if (!m) return 0
+  const intPart = Number(m[1])
+  const decPart = (m[2] ?? '').padEnd(3, '0').slice(0, 3)
+  return intPart * 100 + Math.round(parseInt(decPart, 10) / 10)
 }
 
 export function formatFen(fen: number): string {
