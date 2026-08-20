@@ -346,7 +346,7 @@ git commit -m "chore: 脚手架与类型定义"
 **行为约定**（写死，后续所有界面依赖这些规则）：
 - `appendKey`：`key` 为数字或 `.`；已有小数点时忽略 `.`；小数最多 2 位；整数部分最多 7 位；当前为 `'0'` 时按数字键直接替换；空串按 `.` 得 `'0.'`；非法 key 原样返回
 - `removeKey`：去掉最后一个字符
-- `amountStrToFen`：`''`/`'.'`/非法 → `0`；`'12.3'` → `1230`；`'12.345'` → 四舍五入到分
+- `amountStrToFen`：`''`/`'.'`/非法 → `0`；`'12.3'` → `1230`；`'12.345'` → 四舍五入到分；三位小数按十进制精确舍入（`'1.005'` → `101`，禁用浮点乘法）
 - `formatFen`：`1234` → `'12.34'`（无千分位）
 - `formatYuan`：`123456` → `'1,234.56'`（千分位，用于展示）
 
@@ -380,8 +380,13 @@ describe('removeKey', () => {
 
 describe('amountStrToFen', () => {
   it('空串为 0', () => expect(amountStrToFen('')).toBe(0))
+  it('点号串为 0', () => expect(amountStrToFen('.')).toBe(0))
+  it('非法字符串为 0', () => expect(amountStrToFen('abc')).toBe(0))
+  it('0 为 0', () => expect(amountStrToFen('0')).toBe(0))
+  it('负数为 0', () => expect(amountStrToFen('-5')).toBe(0))
   it('12.3 转为 1230 分', () => expect(amountStrToFen('12.3')).toBe(1230))
   it('12.345 四舍五入', () => expect(amountStrToFen('12.345')).toBe(1235))
+  it('1.005 精确四舍五入为 101 分', () => expect(amountStrToFen('1.005')).toBe(101))
   it('整数', () => expect(amountStrToFen('3')).toBe(300))
 })
 
@@ -422,9 +427,12 @@ export function removeKey(cur: string): string {
 
 export function amountStrToFen(s: string): number {
   if (s === '' || s === '.') return 0
-  const n = Number(s)
-  if (!Number.isFinite(n) || n <= 0) return 0
-  return Math.round(n * 100)
+  // 十进制精确解析并舍入到分；浮点乘法对部分三位小数会静默少算 1 分（如 1.005*100=100.499…）
+  const m = /^(\d+)(?:\.(\d*))?$/.exec(s)
+  if (!m) return 0
+  const intPart = Number(m[1])
+  const decPart = (m[2] ?? '').padEnd(3, '0').slice(0, 3)
+  return intPart * 100 + Math.round(parseInt(decPart, 10) / 10)
 }
 
 export function formatFen(fen: number): string {
