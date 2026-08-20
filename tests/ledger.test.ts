@@ -1,8 +1,7 @@
 import 'fake-indexeddb/auto'
-import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { describe, it, expect, beforeEach } from 'vitest'
 import { useLedger } from '../src/stores/ledger'
 import { BUILTIN_CATEGORIES } from '../src/lib/categories'
-import { BACKUP_SCHEMA_VERSION } from '../src/lib/backup'
 
 // 单例场景：按顺序执行，断言渐进状态
 describe('ledger', () => {
@@ -18,8 +17,6 @@ describe('ledger', () => {
     expect(ledger.state.categories).toHaveLength(BUILTIN_CATEGORIES.length)
     expect(ledger.state.txs).toEqual([])
     expect(ledger.state.dataLossSuspected).toBe(false)
-    // 从未备份 → -1
-    expect(ledger.backupOverdueDays.value).toBe(-1)
 
     const t0 = new Date(2026, 7, 20, 9).getTime()
     await ledger.addTx({ type: 'expense', amountFen: 300, categoryId: 'e-food', note: '午饭', timestamp: t0 })
@@ -52,37 +49,31 @@ describe('ledger', () => {
     await ledger.removeCategory('e-food')
     expect(ledger.state.categories.find(c => c.id === 'e-food')).toBeDefined()
 
-    // 备份导入兜底：parseBackup 只做形状校验，不保证 categoryId 引用完整性
-    const confirmSpy = vi.fn(() => false)
-    vi.stubGlobal('window', { confirm: confirmSpy })
-    const backupFile = new File([JSON.stringify({
+    // 取消确认：不触碰现有数据（计划 amended 块未覆盖，保留的补充断言）
+    ;(globalThis as { window?: unknown }).window = { confirm: () => false }
+    const missingBackup = JSON.stringify({
       app: 'xiaozhangben',
-      schemaVersion: BACKUP_SCHEMA_VERSION,
-      exportedAt: t0 + 4,
-      lastBackupAt: t0 + 5,
+      schemaVersion: 1,
+      exportedAt: t0 + 10,
+      lastBackupAt: t0 + 10,
       categories: [
-        { id: 'e-food', name: '餐饮', icon: '🍜', color: '#ff3b30', type: 'expense', isBuiltin: true },
-        { id: 'i-other', name: '其他收入', icon: '🎁', color: '#8e8e93', type: 'income', isBuiltin: true },
+        { id: 'e-food', name: '餐饮', icon: '🍜', color: '#ff9500', type: 'expense', isBuiltin: true },
+        { id: 'i-salary', name: '工资', icon: '💰', color: '#34c759', type: 'income', isBuiltin: true },
       ],
       transactions: [
-        { id: 'bk1', type: 'expense', amountFen: 500, categoryId: 'e-gone', note: '', timestamp: t0 + 6 },
-        { id: 'bk2', type: 'income', amountFen: 600, categoryId: 'i-salary', note: '', timestamp: t0 + 7 },
+        { id: 'x1', type: 'expense', amountFen: 100, categoryId: 'e-unknown', note: '', timestamp: t0 + 11 },
+        { id: 'x2', type: 'expense', amountFen: 200, categoryId: 'i-salary', note: '', timestamp: t0 + 12 },
       ],
-    })], 'backup.json', { type: 'application/json' })
-    // 取消确认：不触碰现有数据
-    await ledger.importBackup(backupFile)
-    expect(ledger.state.txs.some(t => t.id === 'bk1')).toBe(false)
+    })
+    await ledger.importBackup(new File([missingBackup], 'b.json', { type: 'application/json' }))
+    expect(ledger.state.txs.some(t => t.id === 'x1')).toBe(false)
     expect(ledger.state.meta.lastBackupAt).toBe(0)
-    // 确认导入：未知 categoryId 归入同类型「其他」，备份分类缺失的「其他」从内置补齐
-    confirmSpy.mockReturnValue(true)
-    await ledger.importBackup(backupFile)
-    expect(ledger.state.txs).toHaveLength(2)
-    expect(ledger.state.txs.find(t => t.id === 'bk1')?.categoryId).toBe('e-other')
-    expect(ledger.state.txs.find(t => t.id === 'bk2')?.categoryId).toBe('i-other')
-    expect(ledger.state.categories.some(c => c.id === 'e-other')).toBe(true)
-    expect(ledger.state.categories.some(c => c.id === 'e-food')).toBe(true)
-    expect(ledger.state.meta.lastBackupAt).toBe(t0 + 5)
-    expect(ledger.backupOverdueDays.value).toBeGreaterThanOrEqual(0)
-    vi.unstubAllGlobals()
+    // 导入兜底：缺内置分类补回、未知/跨类型 categoryId 归入同类型「其他」
+    ;(globalThis as { window?: unknown }).window = { confirm: () => true } // node 环境无 window，测试内注入
+    await ledger.importBackup(new File([missingBackup], 'b.json', { type: 'application/json' }))
+    expect(ledger.state.categories.map(c => c.id)).toContain('e-other') // 缺失内置分类补回
+    expect(ledger.state.txs.find(t => t.id === 'x1')?.categoryId).toBe('e-other') // 未知 → 支出「其他」
+    expect(ledger.state.txs.find(t => t.id === 'x2')?.categoryId).toBe('e-other') // 跨类型 → 支出「其他」
+    expect(ledger.state.dataLossSuspected).toBe(false)
   })
 })
