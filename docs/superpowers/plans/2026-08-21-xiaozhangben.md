@@ -1449,6 +1449,7 @@ describe('ledger', () => {
     // 导入兜底：缺内置分类补回、未知/跨类型 categoryId 归入同类型「其他」
     ;(globalThis as { window?: unknown }).window = { confirm: () => true } // node 环境无 window，测试内注入
     const missingBackup = JSON.stringify({
+      app: 'xiaozhangben',
       schemaVersion: 1,
       exportedAt: t0 + 10,
       lastBackupAt: t0 + 10,
