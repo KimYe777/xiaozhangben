@@ -43,6 +43,74 @@ async function save() {
   note.value = ''
   setTimeout(() => { toast.value = '' }, 1500)
 }
+
+interface BatchRow { type: TxType; amountStr: string; categoryId: string }
+
+const batchDate = ref(todayKey())
+const rows = ref<BatchRow[]>([])
+const activeRow = ref(-1)
+
+function newRow(): BatchRow {
+  return { type: 'expense', amountStr: '', categoryId: defaultCategoryId('expense') }
+}
+
+function addRow() {
+  rows.value.push(newRow())
+  activeRow.value = rows.value.length - 1
+}
+
+function removeRow(i: number) {
+  rows.value.splice(i, 1)
+  if (activeRow.value >= rows.value.length) activeRow.value = rows.value.length - 1
+}
+
+function rowAmountFen(r: BatchRow): number {
+  return amountStrToFen(r.amountStr)
+}
+
+const validCount = computed(() => rows.value.filter(r => rowAmountFen(r) > 0).length)
+const batchTotal = computed(() => rows.value.reduce((s, r) => s + rowAmountFen(r), 0))
+
+function toggleRowType(i: number) {
+  const r = rows.value[i]
+  r.type = r.type === 'expense' ? 'income' : 'expense'
+  r.categoryId = ledger.sortedCategories(r.type)[0]?.id ?? defaultCategoryId(r.type)
+}
+
+function onBatchKey(k: string) {
+  if (activeRow.value < 0) return
+  const r = rows.value[activeRow.value]
+  r.amountStr = k === 'back' ? removeKey(r.amountStr) : appendKey(r.amountStr, k)
+}
+
+function onRowFocus(i: number) {
+  activeRow.value = i
+}
+
+async function saveAll() {
+  if (validCount.value === 0) return
+  const t = nowTimeOfDayMs()
+  await ledger.addMany(
+    rows.value
+      .filter(r => rowAmountFen(r) > 0)
+      .map(r => ({
+        type: r.type,
+        amountFen: rowAmountFen(r),
+        categoryId: r.categoryId,
+        note: '',
+        timestamp: tsOf(batchDate.value, t),
+      })),
+  )
+  toast.value = `已保存 ${validCount.value} 笔 ✓`
+  rows.value = []
+  activeRow.value = -1
+  setTimeout(() => { toast.value = '' }, 1500)
+}
+
+const activeCats = computed(() => {
+  if (activeRow.value < 0) return []
+  return ledger.sortedCategories(rows.value[activeRow.value].type)
+})
 </script>
 
 <template>
@@ -76,8 +144,50 @@ async function save() {
     </template>
 
     <template v-else>
-      <!-- Task 11 实现批量模式 -->
-      <p class="batch-placeholder">批量补记（下一任务实现）</p>
+      <div class="batch-body">
+        <div class="batch-head">
+          <span class="batch-title">批量补记</span>
+          <input v-model="batchDate" type="date" class="date-input" />
+        </div>
+        <p class="batch-hint">默认记支出，点「支」可切换为收入</p>
+
+        <div class="batch-rows">
+          <div v-for="(r, i) in rows" :key="i" class="batch-row" :class="{ active: activeRow === i }">
+            <button class="row-type" :class="r.type" @click="toggleRowType(i)">
+              {{ r.type === 'expense' ? '支' : '收' }}
+            </button>
+            <input
+              v-model="r.amountStr" class="row-amount" inputmode="decimal"
+              placeholder="0.00" @focus="onRowFocus(i)" @input="onRowFocus(i)"
+            />
+            <button class="row-cat" @click="onRowFocus(i)">
+              {{ (activeCats.find(c => c.id === r.categoryId))?.icon ?? '📦' }}
+              {{ (activeCats.find(c => c.id === r.categoryId))?.name ?? '其他' }}
+            </button>
+            <button class="row-del" @click="removeRow(i)">×</button>
+          </div>
+          <button class="add-row" @click="addRow">＋ 再记一笔</button>
+        </div>
+
+        <CategoryGrid
+          v-if="activeRow >= 0"
+          class="batch-cat-grid"
+          :type="rows[activeRow].type"
+          :categories="activeCats"
+          :selected-id="rows[activeRow].categoryId"
+          @select="rows[activeRow].categoryId = $event"
+        />
+
+        <MoneyKeypad @key="onBatchKey" />
+
+        <div class="batch-footer">
+          <span>共 {{ validCount }} 笔 · 合计 ¥{{ (batchTotal / 100).toFixed(2) }}</span>
+          <button
+            class="btn btn-save-all btn-danger" :disabled="validCount === 0" @click="saveAll"
+          >全部保存（{{ validCount }} 笔）</button>
+          <span class="batch-after">保存后清空列表，可继续记下一批</span>
+        </div>
+      </div>
     </template>
 
     <div v-if="toast" class="toast">{{ toast }}</div>
@@ -105,5 +215,34 @@ async function save() {
   background: var(--bg-card); border: 1px solid var(--border); border-radius: 8px;
   padding: 9px 12px; font-size: 14px;
 }
-.batch-placeholder { text-align: center; color: var(--text-2); padding: 40px 0; }
+.batch-body { display: flex; flex-direction: column; gap: 10px; }
+.batch-head { display: flex; justify-content: space-between; align-items: center; }
+.batch-title { font-size: 14px; font-weight: 700; }
+.batch-hint { font-size: 11px; color: var(--text-2); margin-top: -8px; }
+.batch-rows { display: flex; flex-direction: column; gap: 6px; }
+.batch-row {
+  display: flex; align-items: center; gap: 6px;
+  background: var(--bg-card); border: 1px solid var(--border); border-radius: 10px; padding: 7px 9px;
+}
+.batch-row.active { border-color: var(--c-accent); }
+.row-type {
+  border: none; border-radius: 6px; padding: 2px 6px; font-size: 11px; color: #fff;
+  background: var(--c-danger);
+}
+.row-type.income { background: var(--c-income); }
+.row-amount {
+  flex: 1; min-width: 0; border: none; background: none; font-size: 15px; font-weight: 700;
+}
+.row-cat {
+  border: 1px solid var(--border); background: #ffe9e7; color: var(--c-danger);
+  border-radius: 7px; padding: 3px 8px; font-size: 11px; white-space: nowrap;
+}
+.row-del { border: none; background: none; color: #c7c7cc; font-size: 16px; padding: 0 2px; }
+.add-row {
+  border: 1.5px dashed #c7c7cc; background: none; color: var(--text-2);
+  border-radius: 10px; padding: 9px 0; font-size: 12px;
+}
+.batch-footer { display: flex; flex-direction: column; gap: 6px; font-size: 11px; color: var(--text-2); text-align: center; }
+.batch-footer span:first-child { text-align: left; }
+.batch-after { color: var(--text-2); }
 </style>

@@ -64,3 +64,63 @@ describe('EntryView 单笔', () => {
     expect(cats[0].text()).toContain('工资')
   })
 })
+
+describe('EntryView 批量', () => {
+  beforeEach(async () => {
+    indexedDB = new IDBFactory() // 换新库 + resetForTests 组合实现单例用例隔离（见 Task 8 注意）
+    const ledger = useLedger()
+    await ledger.resetForTests()
+  })
+
+  it('加行→输金额→选分类→全部保存', async () => {
+    const ledger = useLedger()
+    await ledger.init()
+    const w = mount(EntryView)
+    // 切到批量
+    const modeBtns = w.findAll('.mode-switch button')
+    await modeBtns[1].trigger('click')
+    // 初始无行，合计为 0
+    expect(w.text()).toContain('共 0 笔')
+
+    // 加两行
+    await w.find('.add-row').trigger('click')
+    await w.find('.add-row').trigger('click')
+    const rows = w.findAll('.batch-row')
+    expect(rows).toHaveLength(2)
+
+    // 第一行输入金额 3 → 自动激活第一行；键盘再按 '.' 和 '5' → 3.5 元
+    const amountInput = rows[0].find('input')
+    await amountInput.setValue('3')
+    const keys = w.findAll('.key')
+    await keys.find(k => k.text() === '.')!.trigger('click')
+    await keys.find(k => k.text() === '5')!.trigger('click')
+
+    // 第一行仍是激活行 → 底部 CategoryGrid 选中「餐饮」（e-food）
+    const cats = w.findAll('.batch-cat-grid .cat')
+    await cats[1].trigger('click')
+
+    // 第二行金额 18.5（激活行切到第二行，不影响第一行已选分类）
+    const amountInput2 = rows[1].find('input')
+    await amountInput2.setValue('18.5')
+
+    expect(w.text()).toContain('共 2 笔')
+
+    await w.find('.btn-save-all').trigger('click')
+    // 竞态同 Task 10 注意：addMany 等待 idb 落库后才更新 state
+    await vi.waitFor(() => expect(ledger.state.txs).toHaveLength(2))
+    const amounts = ledger.state.txs.map(t => t.amountFen).sort((a, b) => a - b)
+    expect(amounts).toEqual([350, 1850])
+    const food = ledger.state.txs.find(t => t.amountFen === 350)
+    expect(food?.categoryId).toBe('e-food')
+    // 保存后清空
+    await vi.waitFor(() => expect(w.text()).toContain('共 0 笔'))
+  })
+
+  it('0 行时保存按钮禁用', async () => {
+    const ledger = useLedger()
+    await ledger.init()
+    const w = mount(EntryView)
+    await w.findAll('.mode-switch button')[1].trigger('click')
+    expect(w.find('.btn-save-all').attributes('disabled')).toBeDefined()
+  })
+})
