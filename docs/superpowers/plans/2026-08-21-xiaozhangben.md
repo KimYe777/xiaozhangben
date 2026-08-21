@@ -3273,17 +3273,32 @@ describe('StatsView', () => {
     expect(tabs).toHaveLength(3)
     await tabs[1].trigger('click')
     expect(tabs[1].classes()).toContain('on')
+    const calls = chartMock.setOption.mock.calls
+    const [option, notMerge] = calls[calls.length - 1]
+    expect(option.series.map((s: { type: string }) => s.type)).toEqual(['bar', 'bar', 'line'])
+    expect(option.legend.data).toEqual(['支出', '收入', '结余'])
+    expect(notMerge).toBe(true)
   })
 
   it('分类视图有支出/收入切换', async () => {
     const ledger = useLedger()
     await ledger.init()
+    const now = new Date()
+    const ts = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 9).getTime()
+    await ledger.addTx({ type: 'income', amountFen: 2500, categoryId: 'i-parttime', note: '', timestamp: ts })
     const w = mount(StatsView)
     await w.findAll('.sub-tab')[2].trigger('click')
     const btns = w.findAll('.cat-type-switch button')
     expect(btns).toHaveLength(2)
     await btns[1].trigger('click')
     expect(btns[1].classes()).toContain('on')
+    const calls = chartMock.setOption.mock.calls
+    const [option, notMerge] = calls[calls.length - 1]
+    expect(option.series[0].type).toBe('pie')
+    expect(option.series[0].data).toEqual([
+      { name: '兼职', value: 25, itemStyle: { color: '#0071e3' } },
+    ])
+    expect(notMerge).toBe(true)
   })
 
   it('齿轮按钮打开备份面板信号', async () => {
