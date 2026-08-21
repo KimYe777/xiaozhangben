@@ -87,11 +87,28 @@ function onRowFocus(i: number) {
   activeRow.value = i
 }
 
+function onRowAmountInput(i: number, e: Event) {
+  activeRow.value = i
+  const input = e.target as HTMLInputElement
+  if (/^\d{0,7}(\.\d{0,2})?$/.test(input.value)) {
+    rows.value[i].amountStr = input.value
+  } else {
+    input.value = rows.value[i].amountStr
+  }
+}
+
+function rowCategoryLabel(r: BatchRow): string {
+  const c = ledger.sortedCategories(r.type).find(c => c.id === r.categoryId)
+  return `${c?.icon ?? '📦'} ${c?.name ?? '其他'}`
+}
+
+const isSaving = ref(false)
+
 async function saveAll() {
-  if (validCount.value === 0) return
+  if (validCount.value === 0 || isSaving.value) return
+  isSaving.value = true
   const t = nowTimeOfDayMs()
-  await ledger.addMany(
-    rows.value
+  const batch = rows.value
       .filter(r => rowAmountFen(r) > 0)
       .map(r => ({
         type: r.type,
@@ -99,12 +116,16 @@ async function saveAll() {
         categoryId: r.categoryId,
         note: '',
         timestamp: tsOf(batchDate.value, t),
-      })),
-  )
-  toast.value = `已保存 ${validCount.value} 笔 ✓`
-  rows.value = []
-  activeRow.value = -1
-  setTimeout(() => { toast.value = '' }, 1500)
+      }))
+  try {
+    await ledger.addMany(batch)
+    toast.value = `已保存 ${batch.length} 笔 ✓`
+    rows.value = []
+    activeRow.value = -1
+    setTimeout(() => { toast.value = '' }, 1500)
+  } finally {
+    isSaving.value = false
+  }
 }
 
 const activeCats = computed(() => {
@@ -157,12 +178,11 @@ const activeCats = computed(() => {
               {{ r.type === 'expense' ? '支' : '收' }}
             </button>
             <input
-              v-model="r.amountStr" class="row-amount" inputmode="decimal"
-              placeholder="0.00" @focus="onRowFocus(i)" @input="onRowFocus(i)"
+              :value="r.amountStr" class="row-amount" :class="r.type" inputmode="decimal"
+              placeholder="0.00" @focus="onRowFocus(i)" @input="onRowAmountInput(i, $event)"
             />
-            <button class="row-cat" @click="onRowFocus(i)">
-              {{ (activeCats.find(c => c.id === r.categoryId))?.icon ?? '📦' }}
-              {{ (activeCats.find(c => c.id === r.categoryId))?.name ?? '其他' }}
+            <button class="row-cat" :class="r.type" @click="onRowFocus(i)">
+              {{ rowCategoryLabel(r) }}
             </button>
             <button class="row-del" @click="removeRow(i)">×</button>
           </div>
@@ -183,7 +203,7 @@ const activeCats = computed(() => {
         <div class="batch-footer">
           <span>共 {{ validCount }} 笔 · 合计 ¥{{ (batchTotal / 100).toFixed(2) }}</span>
           <button
-            class="btn btn-save-all btn-danger" :disabled="validCount === 0" @click="saveAll"
+            class="btn btn-save-all btn-danger" :disabled="validCount === 0 || isSaving" @click="saveAll"
           >全部保存（{{ validCount }} 笔）</button>
           <span class="batch-after">保存后清空列表，可继续记下一批</span>
         </div>
@@ -233,10 +253,13 @@ const activeCats = computed(() => {
 .row-amount {
   flex: 1; min-width: 0; border: none; background: none; font-size: 15px; font-weight: 700;
 }
+.row-amount.expense { color: #ff3b30; }
+.row-amount.income { color: #34c759; }
 .row-cat {
-  border: 1px solid var(--border); background: #ffe9e7; color: var(--c-danger);
+  border: 1px solid var(--border); background: #ffe9e7; color: #ff3b30;
   border-radius: 7px; padding: 3px 8px; font-size: 11px; white-space: nowrap;
 }
+.row-cat.income { background: #e8f8ed; color: #34c759; }
 .row-del { border: none; background: none; color: #c7c7cc; font-size: 16px; padding: 0 2px; }
 .add-row {
   border: 1.5px dashed #c7c7cc; background: none; color: var(--text-2);

@@ -123,4 +123,45 @@ describe('EntryView 批量', () => {
     await w.findAll('.mode-switch button')[1].trigger('click')
     expect(w.find('.btn-save-all').attributes('disabled')).toBeDefined()
   })
+
+  it('手输金额最多两位小数', async () => {
+    const ledger = useLedger()
+    await ledger.init()
+    const w = mount(EntryView)
+    await w.findAll('.mode-switch button')[1].trigger('click')
+    await w.find('.add-row').trigger('click')
+    const input = w.find('.row-amount')
+    await input.setValue('1.999')
+    expect((input.element as HTMLInputElement).value).toBe('')
+    expect(w.text()).toContain('共 0 笔')
+    await input.setValue('1.99')
+    expect((input.element as HTMLInputElement).value).toBe('1.99')
+    expect(w.text()).toContain('共 1 笔')
+  })
+
+  it('非活动收入行显示收入分类与绿色状态', async () => {
+    const ledger = useLedger()
+    await ledger.init()
+    const w = mount(EntryView)
+    await w.findAll('.mode-switch button')[1].trigger('click')
+    await w.find('.add-row').trigger('click')
+    await w.find('.add-row').trigger('click') // 第二行为当前活动支出行
+    const first = w.findAll('.batch-row')[0]
+    await first.find('.row-type').trigger('click') // 第一行切为收入，但不激活
+    expect(first.find('.row-cat').text()).toContain('工资')
+    expect(first.find('.row-cat').classes()).toContain('income')
+    expect(first.find('.row-amount').classes()).toContain('income')
+  })
+
+  it('连续点击全部保存不会重复写入', async () => {
+    const ledger = useLedger()
+    await ledger.init()
+    const w = mount(EntryView)
+    await w.findAll('.mode-switch button')[1].trigger('click')
+    await w.find('.add-row').trigger('click')
+    await w.find('.row-amount').setValue('8.88')
+    const save = w.find('.btn-save-all')
+    await Promise.all([save.trigger('click'), save.trigger('click')])
+    await vi.waitFor(() => expect(ledger.state.txs).toHaveLength(1))
+  })
 })
