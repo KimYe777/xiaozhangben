@@ -2031,7 +2031,7 @@ git commit -m "feat: 基础组件四件套"
 ```ts
 // @vitest-environment jsdom
 import 'fake-indexeddb/auto'
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import EntryView from '../src/views/EntryView.vue'
 import { useLedger } from '../src/stores/ledger'
@@ -2063,7 +2063,8 @@ describe('EntryView 单笔', () => {
     await press('.')
     await press('5')
     await w.find('.btn-save').trigger('click')
-    expect(ledger.state.txs).toHaveLength(1)
+    // save() 异步（等待 idb 落库），trigger 只等 nextTick，直接断言竞态失败（见 Task 10 注意）
+    await vi.waitFor(() => expect(ledger.state.txs).toHaveLength(1))
     expect(ledger.state.txs[0].amountFen).toBe(1250)
     expect(ledger.state.txs[0].type).toBe('expense')
     expect(w.text()).toContain('已记一笔')
@@ -2079,6 +2080,7 @@ describe('EntryView 单笔', () => {
     const cats = w.findAll('.cat')
     await cats[1].trigger('click') // 餐饮
     await w.find('.btn-save').trigger('click')
+    await vi.waitFor(() => expect(ledger.state.txs).toHaveLength(1)) // 竞态见 Task 10 注意
     expect(ledger.state.txs[0].categoryId).toBe('e-food')
     expect(w.find('.amount-display').text()).toContain('0.00')
   })
@@ -2093,6 +2095,8 @@ describe('EntryView 单笔', () => {
   })
 })
 ```
+
+注意：视图测试中「点击后断言由 idb 异步链更新的 store 状态或 DOM」一律用 `await vi.waitFor(() => expect(...))` 包裹——`trigger` 只等 nextTick（微任务），而 fake-indexeddb 事务经 `setImmediate` 宏任务完成，直接断言确定性失败（Task 10 实证：`flushPromises()`×1 也不够）。Task 11/12/15 同模式断言已按此预修。
 
 - [ ] **Step 2: 运行确认失败**
 
@@ -2293,13 +2297,14 @@ describe('EntryView 批量', () => {
     expect(w.text()).toContain('共 2 笔')
 
     await w.find('.btn-save-all').trigger('click')
-    expect(ledger.state.txs).toHaveLength(2)
+    // 竞态同 Task 10 注意：addMany 等待 idb 落库后才更新 state
+    await vi.waitFor(() => expect(ledger.state.txs).toHaveLength(2))
     const amounts = ledger.state.txs.map(t => t.amountFen).sort((a, b) => a - b)
     expect(amounts).toEqual([350, 1850])
     const food = ledger.state.txs.find(t => t.amountFen === 350)
     expect(food?.categoryId).toBe('e-food')
     // 保存后清空
-    expect(w.text()).toContain('共 0 笔')
+    await vi.waitFor(() => expect(w.text()).toContain('共 0 笔'))
   })
 
   it('0 行时保存按钮禁用', async () => {
@@ -2552,9 +2557,10 @@ describe('DayView', () => {
     const amtInput = w.find('.amount-input')
     await amtInput.setValue('25')
     await w.find('.btn-save').trigger('click')
+    // 竞态同 Task 10 注意：编辑器关闭在 updateTx 落库之后
+    await vi.waitFor(() => expect(w.find('.tx-editor').exists()).toBe(false))
     expect(ledger.state.txs[0].note).toBe('牛肉面')
     expect(ledger.state.txs[0].amountFen).toBe(2500)
-    expect(w.find('.tx-editor').exists()).toBe(false)
   })
 
   it('删除需确认并生效', async () => {
@@ -2567,7 +2573,7 @@ describe('DayView', () => {
     const w = mount(DayView)
     await w.find('.tx-row').trigger('click')
     await w.find('.btn-delete').trigger('click')
-    expect(ledger.state.txs).toHaveLength(0)
+    await vi.waitFor(() => expect(ledger.state.txs).toHaveLength(0)) // 竞态同 Task 10 注意
     vi.unstubAllGlobals()
   })
 })
@@ -3399,7 +3405,8 @@ describe('BackupPanel', () => {
     const bad = new File(['垃圾内容'], 'bad.json', { type: 'application/json' })
     Object.defineProperty(input.element, 'files', { value: [bad] })
     await input.trigger('change')
-    expect(w.text()).toContain('文件不是有效的账本备份')
+    // File.text() 与错误态渲染同为异步链（竞态同 Task 10 注意）
+    await vi.waitFor(() => expect(w.text()).toContain('文件不是有效的账本备份'))
     vi.unstubAllGlobals()
   })
 
