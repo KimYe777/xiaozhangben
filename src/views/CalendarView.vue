@@ -136,5 +136,7 @@ async function onDelete(id: string) {
 .day-detail-head { display: flex; justify-content: space-between; align-items: baseline; }
 .day-detail-title { font-size: 13px; font-weight: 700; }
 .day-detail-total { font-size: 11px; color: var(--text-2); }
-.cal-month-total { position: sticky; bottom: calc(64px + var(--safe-bottom)); }
+.cal-month-total {
+  position: fixed; left: 14px; right: 14px; bottom: calc(64px + var(--safe-bottom)); z-index: 20;
+}
 </style>
