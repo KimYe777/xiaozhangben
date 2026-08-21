@@ -3499,7 +3499,8 @@ import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import App from '../src/App.vue'
 import BackupPanel from '../src/components/BackupPanel.vue'
-import { useLedger } from '../src/stores/ledger'
+import CategoryPanel from '../src/components/CategoryPanel.vue'
+import { useLedger, backupPanelOpen } from '../src/stores/ledger'
 
 // App 会挂载 StatsView，mock 掉 ECharts 避免 jsdom 无 canvas 报错
 vi.mock('echarts/core', () => ({
@@ -3512,6 +3513,7 @@ describe('App 组装', () => {
     indexedDB = new IDBFactory() // 换新库 + resetForTests 组合实现单例用例隔离（见 Task 8 注意）
     const ledger = useLedger()
     await ledger.resetForTests()
+    backupPanelOpen.value = false
   })
 
   it('渲染 4 个 tab 并可切换视图', async () => {
@@ -3520,10 +3522,15 @@ describe('App 组装', () => {
     const w = mount(App)
     const items = w.findAll('.tab-item')
     expect(items).toHaveLength(4)
+    const five = w.findAll('.key').find(k => k.text() === '5')!
+    await five.trigger('click')
+    expect(w.find('.amount-display').text()).toContain('5')
     await items[2].trigger('click')
     expect(w.find('.cal').exists()).toBe(true)
     await items[3].trigger('click')
     expect(w.find('.stats').exists()).toBe(true)
+    await items[0].trigger('click')
+    expect(w.find('.amount-display').text()).toContain('5')
   })
 
   it('数据疑似丢失时显示危险横幅', async () => {
@@ -3536,6 +3543,16 @@ describe('App 组装', () => {
     expect(w.find('.banner.danger').exists()).toBe(true)
     expect(w.text()).toContain('恢复备份')
   })
+
+  it('账本 ready 前不挂载视图，初始化后再显示记账页', async () => {
+    const ledger = useLedger()
+    const w = mount(App)
+    expect(w.find('.entry').exists()).toBe(false)
+    expect(w.text()).toContain('正在加载账本')
+    await vi.waitFor(() => expect(ledger.state.ready).toBe(true))
+    await vi.waitFor(() => expect(w.find('.entry').exists()).toBe(true))
+    expect(w.find('.cat.selected').exists()).toBe(true)
+  })
 })
 
 describe('BackupPanel', () => {
@@ -3543,6 +3560,7 @@ describe('BackupPanel', () => {
     indexedDB = new IDBFactory() // 换新库 + resetForTests 组合实现单例用例隔离（见 Task 8 注意）
     const ledger = useLedger()
     await ledger.resetForTests()
+    backupPanelOpen.value = false
   })
 
   it('导出按钮调用导出', async () => {
@@ -3574,6 +3592,31 @@ describe('BackupPanel', () => {
     const w = mount(BackupPanel, { props: { open: true } })
     await w.find('.btn-manage-cats').trigger('click')
     expect(w.text()).toContain('内置')
+  })
+})
+
+describe('CategoryPanel', () => {
+  beforeEach(async () => {
+    indexedDB = new IDBFactory()
+    const ledger = useLedger()
+    await ledger.resetForTests()
+  })
+
+  it('删除自定义分类先确认，取消不删、确认后删除', async () => {
+    const ledger = useLedger()
+    await ledger.init()
+    await ledger.saveCategory({
+      id: 'custom-test', name: '测试分类', icon: '🧪', color: '#8e8e93', type: 'expense', isBuiltin: false,
+    })
+    const w = mount(CategoryPanel, { props: { open: true } })
+    const row = w.findAll('.cat-row').find(r => r.text().includes('测试分类'))!
+    vi.stubGlobal('confirm', vi.fn(() => false))
+    await row.find('.danger').trigger('click')
+    expect(ledger.state.categories.some(c => c.id === 'custom-test')).toBe(true)
+    vi.stubGlobal('confirm', vi.fn(() => true))
+    await row.find('.danger').trigger('click')
+    await vi.waitFor(() => expect(ledger.state.categories.some(c => c.id === 'custom-test')).toBe(false))
+    vi.unstubAllGlobals()
   })
 })
 ```
@@ -3813,6 +3856,8 @@ function openBackup() {
 
 <template>
   <div class="app">
+    <div v-if="!ledger.state.ready" class="loading">正在加载账本…</div>
+    <template v-else>
     <div v-if="ledger.state.dataLossSuspected" class="banner danger">
       <span>本地账本疑似被系统清理，请恢复备份</span>
       <button @click="openBackup">恢复备份</button>
@@ -3830,11 +3875,13 @@ function openBackup() {
 
     <TabBar :active="activeTab" @select="activeTab = $event" />
     <BackupPanel :open="backupPanelOpen" @close="backupPanelOpen = false" />
+    </template>
   </div>
 </template>
 
 <style scoped>
 .app { display: flex; flex-direction: column; min-height: 100vh; }
+.loading { padding: 40px 16px; text-align: center; color: var(--text-2); font-size: 13px; }
 main { flex: 1; }
 .app > .tab-bar { position: sticky; bottom: 0; }
 </style>
