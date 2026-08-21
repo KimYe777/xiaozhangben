@@ -2314,10 +2314,51 @@ describe('EntryView 批量', () => {
     await w.findAll('.mode-switch button')[1].trigger('click')
     expect(w.find('.btn-save-all').attributes('disabled')).toBeDefined()
   })
+
+  it('手输金额最多两位小数', async () => {
+    const ledger = useLedger()
+    await ledger.init()
+    const w = mount(EntryView)
+    await w.findAll('.mode-switch button')[1].trigger('click')
+    await w.find('.add-row').trigger('click')
+    const input = w.find('.row-amount')
+    await input.setValue('1.999')
+    expect((input.element as HTMLInputElement).value).toBe('')
+    expect(w.text()).toContain('共 0 笔')
+    await input.setValue('1.99')
+    expect((input.element as HTMLInputElement).value).toBe('1.99')
+    expect(w.text()).toContain('共 1 笔')
+  })
+
+  it('非活动收入行显示收入分类与绿色状态', async () => {
+    const ledger = useLedger()
+    await ledger.init()
+    const w = mount(EntryView)
+    await w.findAll('.mode-switch button')[1].trigger('click')
+    await w.find('.add-row').trigger('click')
+    await w.find('.add-row').trigger('click') // 第二行为当前活动支出行
+    const first = w.findAll('.batch-row')[0]
+    await first.find('.row-type').trigger('click') // 第一行切为收入，但不激活
+    expect(first.find('.row-cat').text()).toContain('工资')
+    expect(first.find('.row-cat').classes()).toContain('income')
+    expect(first.find('.row-amount').classes()).toContain('income')
+  })
+
+  it('连续点击全部保存不会重复写入', async () => {
+    const ledger = useLedger()
+    await ledger.init()
+    const w = mount(EntryView)
+    await w.findAll('.mode-switch button')[1].trigger('click')
+    await w.find('.add-row').trigger('click')
+    await w.find('.row-amount').setValue('8.88')
+    const save = w.find('.btn-save-all')
+    await Promise.all([save.trigger('click'), save.trigger('click')])
+    await vi.waitFor(() => expect(ledger.state.txs).toHaveLength(1))
+  })
 })
 ```
 
-注意：行金额输入用 `<input>`（`inputmode="decimal"`），用户手输会直接改 `amountStr`；键盘按键走 `appendKey`。两者共用 `onKey` 逻辑不冲突——`setValue('3')` 设整串，按键设追加串。
+注意：行金额输入用 `<input>`（`inputmode="decimal"`）；手输走 `onRowAmountInput`，只接受最多 7 位整数和 2 位小数，非法输入恢复上一合法值；键盘按键走 `appendKey`。两条路径都激活当前行并维护同一 `amountStr`。
 
 - [ ] **Step 2: 运行确认失败**
 
@@ -2371,24 +2412,45 @@ function onRowFocus(i: number) {
   activeRow.value = i
 }
 
+function onRowAmountInput(i: number, e: Event) {
+  activeRow.value = i
+  const input = e.target as HTMLInputElement
+  if (/^\d{0,7}(\.\d{0,2})?$/.test(input.value)) {
+    rows.value[i].amountStr = input.value
+  } else {
+    input.value = rows.value[i].amountStr
+  }
+}
+
+function rowCategoryLabel(r: BatchRow): string {
+  const c = ledger.sortedCategories(r.type).find(c => c.id === r.categoryId)
+  return `${c?.icon ?? '📦'} ${c?.name ?? '其他'}`
+}
+
+const isSaving = ref(false)
+
 async function saveAll() {
-  if (validCount.value === 0) return
+  if (validCount.value === 0 || isSaving.value) return
   const t = nowTimeOfDayMs()
-  await ledger.addMany(
-    rows.value
-      .filter(r => rowAmountFen(r) > 0)
-      .map(r => ({
-        type: r.type,
-        amountFen: rowAmountFen(r),
-        categoryId: r.categoryId,
-        note: '',
-        timestamp: tsOf(batchDate.value, t),
-      })),
-  )
-  toast.value = `已保存 ${validCount.value} 笔 ✓`
-  rows.value = []
-  activeRow.value = -1
-  setTimeout(() => { toast.value = '' }, 1500)
+  const batch = rows.value
+    .filter(r => rowAmountFen(r) > 0)
+    .map(r => ({
+      type: r.type,
+      amountFen: rowAmountFen(r),
+      categoryId: r.categoryId,
+      note: '',
+      timestamp: tsOf(batchDate.value, t),
+    }))
+  isSaving.value = true
+  try {
+    await ledger.addMany(batch)
+    toast.value = `已保存 ${batch.length} 笔 ✓`
+    rows.value = []
+    activeRow.value = -1
+    setTimeout(() => { toast.value = '' }, 1500)
+  } finally {
+    isSaving.value = false
+  }
 }
 
 const activeCats = computed(() => {
@@ -2413,12 +2475,11 @@ template 批量区替换：
           {{ r.type === 'expense' ? '支' : '收' }}
         </button>
         <input
-          v-model="r.amountStr" class="row-amount" inputmode="decimal"
-          placeholder="0.00" @focus="onRowFocus(i)" @input="onRowFocus(i)"
+          :value="r.amountStr" class="row-amount" :class="r.type" inputmode="decimal"
+          placeholder="0.00" @focus="onRowFocus(i)" @input="onRowAmountInput(i, $event)"
         />
-        <button class="row-cat" @click="onRowFocus(i)">
-          {{ (activeCats.find(c => c.id === r.categoryId))?.icon ?? '📦' }}
-          {{ (activeCats.find(c => c.id === r.categoryId))?.name ?? '其他' }}
+        <button class="row-cat" :class="r.type" @click="onRowFocus(i)">
+          {{ rowCategoryLabel(r) }}
         </button>
         <button class="row-del" @click="removeRow(i)">×</button>
       </div>
@@ -2439,7 +2500,7 @@ template 批量区替换：
     <div class="batch-footer">
       <span>共 {{ validCount }} 笔 · 合计 ¥{{ (batchTotal / 100).toFixed(2) }}</span>
       <button
-        class="btn btn-save-all btn-danger" :disabled="validCount === 0" @click="saveAll"
+        class="btn btn-save-all btn-danger" :disabled="validCount === 0 || isSaving" @click="saveAll"
       >全部保存（{{ validCount }} 笔）</button>
       <span class="batch-after">保存后清空列表，可继续记下一批</span>
     </div>
@@ -2467,10 +2528,13 @@ style 追加：
 .row-amount {
   flex: 1; min-width: 0; border: none; background: none; font-size: 15px; font-weight: 700;
 }
+.row-amount.expense { color: var(--c-danger); }
+.row-amount.income { color: var(--c-income); }
 .row-cat {
   border: 1px solid var(--border); background: #ffe9e7; color: var(--c-danger);
   border-radius: 7px; padding: 3px 8px; font-size: 11px; white-space: nowrap;
 }
+.row-cat.income { background: #e8f8ed; color: var(--c-income); }
 .row-del { border: none; background: none; color: #c7c7cc; font-size: 16px; padding: 0 2px; }
 .add-row {
   border: 1.5px dashed #c7c7cc; background: none; color: var(--text-2);
@@ -2520,7 +2584,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import DayView from '../src/views/DayView.vue'
 import { useLedger } from '../src/stores/ledger'
-import { todayKey, fmtCn } from '../src/lib/date'
+import { todayKey, fmtCn, addDays, dateKey } from '../src/lib/date'
 
 describe('DayView', () => {
   beforeEach(async () => {
@@ -2556,11 +2620,16 @@ describe('DayView', () => {
     await noteInput.setValue('牛肉面')
     const amtInput = w.find('.amount-input')
     await amtInput.setValue('25')
+    const nextKey = addDays(todayKey(), 1)
+    await w.find('.date-input').setValue(nextKey)
     await w.find('.btn-save').trigger('click')
     // 竞态同 Task 10 注意：编辑器关闭在 updateTx 落库之后
     await vi.waitFor(() => expect(w.find('.tx-editor').exists()).toBe(false))
     expect(ledger.state.txs[0].note).toBe('牛肉面')
     expect(ledger.state.txs[0].amountFen).toBe(2500)
+    // 改日期后必须保留原本的本地时刻 09:00；不能用 timestamp % DAY_MS（UTC 日内偏移）
+    expect(dateKey(ledger.state.txs[0].timestamp)).toBe(nextKey)
+    expect(new Date(ledger.state.txs[0].timestamp).getHours()).toBe(9)
   })
 
   it('删除需确认并生效', async () => {
@@ -2654,7 +2723,7 @@ function timeOf(ts: number): string {
 import { ref, computed, watch } from 'vue'
 import type { Tx, Category, TxType, NewTxInput } from '../lib/types'
 import { amountStrToFen, formatFen } from '../lib/money'
-import { dateKey, DAY_MS } from '../lib/date'
+import { dateKey } from '../lib/date'
 import CategoryGrid from './CategoryGrid.vue'
 
 const props = defineProps<{ tx: Tx | null; categories: Category[] }>()
@@ -2684,14 +2753,15 @@ const canSave = computed(() => amountStrToFen(amountStr.value) > 0 && categoryId
 
 function save() {
   if (!props.tx || !canSave.value) return
-  const timeOfDay = props.tx.timestamp % DAY_MS
+  const original = new Date(props.tx.timestamp)
   const d = new Date(`${dateKeyVal.value}T00:00:00`)
+  d.setHours(original.getHours(), original.getMinutes(), original.getSeconds(), original.getMilliseconds())
   emit('save', {
     type: type.value,
     amountFen: amountStrToFen(amountStr.value),
     categoryId: categoryId.value,
     note: note.value.trim(),
-    timestamp: d.getTime() + timeOfDay,
+    timestamp: d.getTime(),
   })
 }
 </script>
