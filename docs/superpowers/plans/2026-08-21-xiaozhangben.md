@@ -2602,6 +2602,7 @@ describe('DayView', () => {
     await ledger.addTx({ type: 'income', amountFen: 5000, categoryId: 'i-salary', note: '', timestamp: t1 + 1000 })
     const w = mount(DayView)
     expect(w.text()).toContain('午饭')
+    expect(w.text()).toContain('09:00')
     expect(w.text()).toContain('¥3.00')
     expect(w.text()).toContain('¥50.00')
     expect(w.text()).toContain(fmtCn(todayKey())) // 标题含日期
@@ -2620,6 +2621,7 @@ describe('DayView', () => {
     await noteInput.setValue('牛肉面')
     const amtInput = w.find('.amount-input')
     await amtInput.setValue('25')
+    await w.findAll('.tx-editor .type-switch button')[1].trigger('click')
     const nextKey = addDays(todayKey(), 1)
     await w.find('.date-input').setValue(nextKey)
     await w.find('.btn-save').trigger('click')
@@ -2627,9 +2629,26 @@ describe('DayView', () => {
     await vi.waitFor(() => expect(w.find('.tx-editor').exists()).toBe(false))
     expect(ledger.state.txs[0].note).toBe('牛肉面')
     expect(ledger.state.txs[0].amountFen).toBe(2500)
+    expect(ledger.state.txs[0].type).toBe('income')
+    expect(ledger.state.txs[0].categoryId).toBe('i-salary')
     // 改日期后必须保留原本的本地时刻 09:00；不能用 timestamp % DAY_MS（UTC 日内偏移）
     expect(dateKey(ledger.state.txs[0].timestamp)).toBe(nextKey)
     expect(new Date(ledger.state.txs[0].timestamp).getHours()).toBe(9)
+  })
+
+  it('编辑金额最多两位小数且日期不能为空', async () => {
+    const ledger = useLedger()
+    await ledger.init()
+    const now = new Date()
+    const ts = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 9).getTime()
+    await ledger.addTx({ type: 'expense', amountFen: 300, categoryId: 'e-food', note: '', timestamp: ts })
+    const w = mount(DayView)
+    await w.find('.tx-row').trigger('click')
+    const amount = w.find('.amount-input')
+    await amount.setValue('1.999')
+    expect((amount.element as HTMLInputElement).value).toBe('3.00')
+    await w.find('.date-input').setValue('')
+    expect(w.find('.btn-save').attributes('disabled')).toBeDefined()
   })
 
   it('删除需确认并生效', async () => {
@@ -2685,7 +2704,7 @@ function timeOf(ts: number): string {
       <span class="tx-icon">{{ catOf(tx)?.icon ?? '📦' }}</span>
       <span class="tx-main">
         <span class="tx-name">{{ catOf(tx)?.name ?? '其他' }}</span>
-        <span class="tx-note">{{ tx.note }}<template v-if="!tx.note">{{ timeOf(tx.timestamp) }}</template></span>
+        <span class="tx-note">{{ timeOf(tx.timestamp) }}<template v-if="tx.note"> · {{ tx.note }}</template></span>
       </span>
       <span class="tx-amount" :class="tx.type === 'expense' ? 'danger' : 'income'">
         {{ tx.type === 'expense' ? '-' : '+' }}{{ formatYuan(tx.amountFen) }}
@@ -2749,7 +2768,21 @@ watch(() => props.tx, (tx) => {
 })
 
 const cats = computed(() => props.categories.filter(c => c.type === type.value))
-const canSave = computed(() => amountStrToFen(amountStr.value) > 0 && categoryId.value !== '')
+const canSave = computed(() => amountStrToFen(amountStr.value) > 0 && categoryId.value !== '' && dateKeyVal.value !== '')
+
+function switchType(next: TxType) {
+  type.value = next
+  categoryId.value = props.categories.find(c => c.type === next)?.id ?? ''
+}
+
+function onAmountInput(e: Event) {
+  const input = e.target as HTMLInputElement
+  if (/^\d{0,7}(\.\d{0,2})?$/.test(input.value)) {
+    amountStr.value = input.value
+  } else {
+    input.value = amountStr.value
+  }
+}
 
 function save() {
   if (!props.tx || !canSave.value) return
@@ -2775,12 +2808,12 @@ function save() {
         <button class="sheet-close" @click="emit('close')">✕</button>
       </div>
       <div class="type-switch">
-        <button :class="{ on: type === 'expense' }" @click="type = 'expense'">支出</button>
-        <button :class="{ on: type === 'income' }" @click="type = 'income'">收入</button>
+        <button :class="{ on: type === 'expense' }" @click="switchType('expense')">支出</button>
+        <button :class="{ on: type === 'income' }" @click="switchType('income')">收入</button>
       </div>
       <div class="amount-row">
         <span class="cny">¥</span>
-        <input v-model="amountStr" class="amount-input" inputmode="decimal" placeholder="0.00" />
+        <input :value="amountStr" class="amount-input" inputmode="decimal" placeholder="0.00" @input="onAmountInput" />
       </div>
       <CategoryGrid :type="type" :categories="cats" :selected-id="categoryId" @select="categoryId = $event" />
       <input v-model="note" class="note-input" placeholder="备注（可选）" maxlength="50" />
