@@ -5,8 +5,10 @@ import { BUILTIN_CATEGORIES } from '../src/lib/categories'
 
 // 单例场景：按顺序执行，断言渐进状态
 describe('ledger', () => {
-  beforeEach(() => {
-    indexedDB = new IDBFactory()
+  beforeEach(async () => {
+    indexedDB = new IDBFactory() // 换新库 + resetForTests 组合实现单例用例隔离（见 Task 8 注意）
+    const ledger = useLedger()
+    await ledger.resetForTests()
   })
 
   it('完整生命周期：init→种子→记账→改→删→删分类归并', async () => {
@@ -75,5 +77,18 @@ describe('ledger', () => {
     expect(ledger.state.txs.find(t => t.id === 'x1')?.categoryId).toBe('e-other') // 未知 → 支出「其他」
     expect(ledger.state.txs.find(t => t.id === 'x2')?.categoryId).toBe('e-other') // 跨类型 → 支出「其他」
     expect(ledger.state.dataLossSuspected).toBe(false)
+  })
+
+  it('resetForTests 重置单例后可重新初始化', async () => {
+    const ledger = useLedger()
+    await ledger.init()
+    await ledger.addTx({ type: 'expense', amountFen: 100, categoryId: 'e-food', note: '', timestamp: Date.now() })
+    indexedDB = new IDBFactory() // 换新库 + resetForTests 组合实现真隔离
+    await ledger.resetForTests()
+    expect(ledger.state.txs).toHaveLength(0)
+    expect(ledger.state.ready).toBe(false)
+    await ledger.init()
+    expect(ledger.state.txs).toHaveLength(0) // 新库为空
+    expect(ledger.state.categories.length).toBeGreaterThan(0) // 内置分类自动种入
   })
 })

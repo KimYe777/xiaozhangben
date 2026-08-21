@@ -144,6 +144,18 @@ export function useLedger() {
     await putMeta(db!, state.meta)
   }
 
+  // 仅测试用：重置单例（关闭连接、清空内存态），配合测试中更换全局 indexedDB 使用
+  async function resetForTests(): Promise<void> {
+    db?.close()
+    db = null
+    initPromise = null
+    state.txs = []
+    state.categories = []
+    state.ready = false
+    state.meta = { key: 'main', lastBackupAt: 0, schemaVersion: BACKUP_SCHEMA_VERSION }
+    state.dataLossSuspected = false
+  }
+
   const backupOverdueDays: ComputedRef<number> = computed(() => {
     if (state.meta.lastBackupAt === 0) return -1
     return Math.floor((Date.now() - state.meta.lastBackupAt) / DAY_MS)
@@ -152,6 +164,6 @@ export function useLedger() {
   return {
     state, init, addTx, addMany, updateTx, removeTx,
     saveCategory, removeCategory, sortedCategories,
-    importBackup, exportBackup, backupOverdueDays,
+    importBackup, exportBackup, resetForTests, backupOverdueDays,
   }
 }
