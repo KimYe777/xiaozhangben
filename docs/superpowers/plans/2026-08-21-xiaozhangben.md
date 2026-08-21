@@ -3005,15 +3005,20 @@ describe('CalendarView', () => {
     const ledger = useLedger()
     await ledger.init()
     const now = new Date()
+    const currentMonthTs = new Date(now.getFullYear(), now.getMonth(), 15, 9).getTime()
     const previousMonthTs = new Date(now.getFullYear(), now.getMonth() - 1, 15, 9).getTime()
+    await ledger.addTx({ type: 'expense', amountFen: 1111, categoryId: 'e-food', note: '', timestamp: currentMonthTs })
     await ledger.addTx({ type: 'expense', amountFen: 4321, categoryId: 'e-food', note: '', timestamp: previousMonthTs })
     const w = mount(CalendarView)
     const before = w.find('.cal-title').text()
+    expect(w.find('.cal-month-total').text()).toContain('¥11.11')
+    expect(w.find('.cal-month-total').text()).not.toContain('¥43.21')
     await w.findAll('.nav')[0].trigger('click') // 上一月
     const after = w.find('.cal-title').text()
     expect(after).not.toBe(before)
     expect(w.find('.day-detail-title').text()).toContain('1日')
     expect(w.find('.cal-month-total').text()).toContain('¥43.21')
+    expect(w.find('.cal-month-total').text()).not.toContain('¥11.11')
   })
 
   it('空白格不可点，日边界正确且删除受确认保护', async () => {
