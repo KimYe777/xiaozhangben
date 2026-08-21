@@ -1717,9 +1717,11 @@ describe('CategoryGrid', () => {
     ]
     const w = mount(CategoryGrid, { props: { type: 'expense', categories: cats, selectedId: null } })
     expect(w.findAll('.cat')).toHaveLength(9) // 8 + 更多
+    expect(w.text()).not.toContain('自定义2') // 折叠态仅见前 8 个（评审裁决补强：锁住展开行为）
     await w.find('.cat-more').trigger('click')
     expect(w.findAll('.cat')).toHaveLength(9) // 展开后 9 个分类格子（更多按钮隐藏）
-    expect(w.text()).toContain('自定义')
+    expect(w.find('.cat-more').exists()).toBe(false)
+    expect(w.text()).toContain('自定义2')
   })
   it('点击分类触发 select', async () => {
     const w = mount(CategoryGrid, { props: { type: 'expense', categories: BUILTIN_EXPENSE, selectedId: null } })
