@@ -2957,7 +2957,7 @@ git commit -m "feat: 今日页与账目编辑"
 ```ts
 // @vitest-environment jsdom
 import 'fake-indexeddb/auto'
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import CalendarView from '../src/views/CalendarView.vue'
 import { useLedger } from '../src/stores/ledger'
@@ -2976,13 +2976,16 @@ describe('CalendarView', () => {
     const now = new Date()
     const ts = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 9).getTime()
     await ledger.addTx({ type: 'expense', amountFen: 1250, categoryId: 'e-food', note: '', timestamp: ts })
+    await ledger.addTx({ type: 'income', amountFen: 5000, categoryId: 'i-salary', note: '', timestamp: ts + 1000 })
     const w = mount(CalendarView)
     expect(w.findAll('.day-cell')).toHaveLength(42)
     // 本月合计显示 12.50
     expect(w.text()).toContain('本月支出')
     expect(w.text()).toContain('¥12.50')
     // 今天的格子带圆点标记
-    expect(w.find('.day-cell.today .dot').exists()).toBe(true)
+    expect(w.find('.day-cell.today .dot.expense').exists()).toBe(true)
+    expect(w.find('.day-cell.today .dot.income').exists()).toBe(true)
+    expect(w.find('.cal-month-total .summary.dark').exists()).toBe(true)
   })
 
   it('点击有账日期显示该日流水', async () => {
@@ -3001,11 +3004,38 @@ describe('CalendarView', () => {
   it('翻月更新标题与合计', async () => {
     const ledger = useLedger()
     await ledger.init()
+    const now = new Date()
+    const previousMonthTs = new Date(now.getFullYear(), now.getMonth() - 1, 15, 9).getTime()
+    await ledger.addTx({ type: 'expense', amountFen: 4321, categoryId: 'e-food', note: '', timestamp: previousMonthTs })
     const w = mount(CalendarView)
     const before = w.find('.cal-title').text()
     await w.findAll('.nav')[0].trigger('click') // 上一月
     const after = w.find('.cal-title').text()
     expect(after).not.toBe(before)
+    expect(w.find('.day-detail-title').text()).toContain('1日')
+    expect(w.find('.cal-month-total').text()).toContain('¥43.21')
+  })
+
+  it('空白格不可点，日边界正确且删除受确认保护', async () => {
+    const ledger = useLedger()
+    await ledger.init()
+    const now = new Date()
+    const start = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
+    const nextStart = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).getTime()
+    await ledger.addTx({ type: 'expense', amountFen: 100, categoryId: 'e-food', note: '今日边界', timestamp: start })
+    await ledger.addTx({ type: 'expense', amountFen: 200, categoryId: 'e-food', note: '次日边界', timestamp: nextStart })
+    const w = mount(CalendarView)
+    expect(w.find('.day-cell.blank').attributes('disabled')).toBeDefined()
+    expect(w.text()).toContain('今日边界')
+    expect(w.text()).not.toContain('次日边界')
+    await w.find('.tx-row').trigger('click')
+    vi.stubGlobal('confirm', vi.fn(() => false))
+    await w.find('.btn-delete').trigger('click')
+    expect(ledger.state.txs).toHaveLength(2)
+    vi.stubGlobal('confirm', vi.fn(() => true))
+    await w.find('.btn-delete').trigger('click')
+    await vi.waitFor(() => expect(ledger.state.txs).toHaveLength(1))
+    vi.unstubAllGlobals()
   })
 })
 ```
@@ -3156,7 +3186,9 @@ async function onDelete(id: string) {
 .day-detail-head { display: flex; justify-content: space-between; align-items: baseline; }
 .day-detail-title { font-size: 13px; font-weight: 700; }
 .day-detail-total { font-size: 11px; color: var(--text-2); }
-.cal-month-total { position: sticky; bottom: calc(64px + var(--safe-bottom)); }
+.cal-month-total {
+  position: fixed; left: 14px; right: 14px; bottom: calc(64px + var(--safe-bottom)); z-index: 20;
+}
 </style>
 ```
 
@@ -3207,12 +3239,14 @@ import StatsView from '../src/views/StatsView.vue'
 import { useLedger, backupPanelOpen } from '../src/stores/ledger'
 
 // mock ECharts：不渲染 canvas，只记录 setOption
+const chartMock = vi.hoisted(() => ({
+  setOption: vi.fn(),
+  resize: vi.fn(),
+  dispose: vi.fn(),
+}))
 vi.mock('echarts/core', () => {
-  const setOption = vi.fn()
-  const resize = vi.fn()
-  const dispose = vi.fn()
   return {
-    init: () => ({ setOption, resize, dispose }),
+    init: () => chartMock,
     use: vi.fn(),
   }
 })
@@ -3222,6 +3256,8 @@ describe('StatsView', () => {
     indexedDB = new IDBFactory() // 换新库 + resetForTests 组合实现单例用例隔离（见 Task 8 注意）
     const ledger = useLedger()
     await ledger.resetForTests()
+    chartMock.setOption.mockClear()
+    backupPanelOpen.value = false
   })
 
   it('三个子 tab 可切换', async () => {
@@ -3251,6 +3287,20 @@ describe('StatsView', () => {
     const w = mount(StatsView)
     await w.find('.gear').trigger('click')
     expect(backupPanelOpen.value).toBe(true)
+  })
+
+  it('30 天图以元为数据和刻度且切换时替换旧 option', async () => {
+    const ledger = useLedger()
+    await ledger.init()
+    const now = new Date()
+    const ts = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 9).getTime()
+    await ledger.addTx({ type: 'expense', amountFen: 1250, categoryId: 'e-food', note: '', timestamp: ts })
+    mount(StatsView)
+    const calls = chartMock.setOption.mock.calls
+    const [option, notMerge] = calls[calls.length - 1]
+    expect(option.series[0].data[29]).toBe(12.5)
+    expect(option.yAxis.axisLabel.formatter(12.5)).toBe('12.5')
+    expect(notMerge).toBe(true)
   })
 })
 ```
@@ -3298,12 +3348,12 @@ function render() {
       legend: { data: ['支出', '收入'], top: 0 },
       grid: { left: 8, right: 8, top: 30, bottom: 22, containLabel: true },
       xAxis: { type: 'category', data: keys.map(shortLabel), axisLabel: { interval: 4, fontSize: 10 } },
-      yAxis: { type: 'value', axisLabel: { fontSize: 10, formatter: (v: number) => `${v / 100}` } },
+      yAxis: { type: 'value', axisLabel: { fontSize: 10, formatter: (v: number) => `${v}` } },
       series: [
         { name: '支出', type: 'bar', data: keys.map(k => (map.get(k)?.expense ?? 0) / 100), itemStyle: { color: '#ff3b30', borderRadius: [3, 3, 0, 0] }, barMaxWidth: 10 },
         { name: '收入', type: 'bar', data: keys.map(k => (map.get(k)?.income ?? 0) / 100), itemStyle: { color: '#34c759', borderRadius: [3, 3, 0, 0] }, barMaxWidth: 10 },
       ],
-    })
+    }, true)
   } else if (subTab.value === 'monthly') {
     const months: string[] = []
     for (let i = 11; i >= 0; i--) months.push(monthKeyOf(addMonths(`${todayKey().slice(0, 7)}-01`, -i)))
@@ -3316,13 +3366,13 @@ function render() {
       legend: { data: ['支出', '收入', '结余'], top: 0 },
       grid: { left: 8, right: 8, top: 30, bottom: 22, containLabel: true },
       xAxis: { type: 'category', data: months.map(m => m.slice(2)), axisLabel: { interval: 1, fontSize: 10 } },
-      yAxis: { type: 'value', axisLabel: { fontSize: 10, formatter: (v: number) => `${v / 100}` } },
+      yAxis: { type: 'value', axisLabel: { fontSize: 10, formatter: (v: number) => `${v}` } },
       series: [
         { name: '支出', type: 'bar', data: expense, itemStyle: { color: '#ff3b30', borderRadius: [3, 3, 0, 0] }, barMaxWidth: 12 },
         { name: '收入', type: 'bar', data: income, itemStyle: { color: '#34c759', borderRadius: [3, 3, 0, 0] }, barMaxWidth: 12 },
         { name: '结余', type: 'line', data: balance, itemStyle: { color: '#0071e3' }, symbolSize: 5 },
       ],
-    })
+    }, true)
   } else {
     const month = todayKey().slice(0, 7)
     const slices = categoryBreakdown(ledger.state.txs, catType.value, month)
@@ -3339,7 +3389,7 @@ function render() {
       tooltip: { trigger: 'item', formatter: '{b}: ¥{c} ({d}%)' },
       legend: { bottom: 0, textStyle: { fontSize: 10 } },
       series: [{ type: 'pie', radius: ['42%', '66%'], center: ['50%', '42%'], data, label: { show: false } }],
-    })
+    }, true)
   }
 }
 
