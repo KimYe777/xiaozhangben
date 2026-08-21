@@ -1385,10 +1385,11 @@ git commit -m "feat: IndexedDB 数据层"
     sortedCategories(type: TxType): Category[]           // 按使用频次降序
     importBackup(file: File): Promise<void>              // 校验→confirm→覆盖导入；失败抛 Error（中文文案）；未知/跨类型分类账目归入同类型「其他」，缺失内置分类补回
     exportBackup(): Promise<void>                        // 下载 JSON 文件并更新 lastBackupAt
+    resetForTests(): Promise<void>                       // 仅测试用：关闭 db 连接、清空单例内存态、允许重新 init（配合测试中更换全局 indexedDB 使用）
     backupOverdueDays: ComputedRef<number>               // 从未备份 -1；否则距今天数
   }
   ```
-- `state` 是 `reactive` 对象；`backupOverdueDays` 是 computed。init() 幂等（多次调用只跑一次）。
+- `state` 是 `reactive` 对象；`backupOverdueDays` 是 computed。init() 幂等（多次调用只跑一次）；`resetForTests` 仅测试用，生产代码不调用。
 
 **行为约定**：init 时若 categories 为空则写入内置分类（首次运行种子）；若 `meta.lastBackupAt > 0` 且 txs 为空 → `dataLossSuspected = true`（数据被 iOS 清理的启发式检测）。
 
@@ -1402,8 +1403,10 @@ import { BUILTIN_CATEGORIES } from '../src/lib/categories'
 
 // 单例场景：按顺序执行，断言渐进状态
 describe('ledger', () => {
-  beforeEach(() => {
-    indexedDB = new IDBFactory()
+  beforeEach(async () => {
+    indexedDB = new IDBFactory() // 换新库 + resetForTests 组合实现单例用例隔离（见 Task 8 注意）
+    const ledger = useLedger()
+    await ledger.resetForTests()
   })
 
   it('完整生命周期：init→种子→记账→改→删→删分类归并', async () => {
@@ -1468,10 +1471,23 @@ describe('ledger', () => {
     expect(ledger.state.txs.find(t => t.id === 'x2')?.categoryId).toBe('e-other') // 跨类型 → 支出「其他」
     expect(ledger.state.dataLossSuspected).toBe(false)
   })
+
+  it('resetForTests 重置单例后可重新初始化', async () => {
+    const ledger = useLedger()
+    await ledger.init()
+    await ledger.addTx({ type: 'expense', amountFen: 100, categoryId: 'e-food', note: '', timestamp: Date.now() })
+    indexedDB = new IDBFactory() // 换新库 + resetForTests 组合实现真隔离
+    await ledger.resetForTests()
+    expect(ledger.state.txs).toHaveLength(0)
+    expect(ledger.state.ready).toBe(false)
+    await ledger.init()
+    expect(ledger.state.txs).toHaveLength(0) // 新库为空
+    expect(ledger.state.categories.length).toBeGreaterThan(0) // 内置分类自动种入
+  })
 })
 ```
 
-注意：由于是单例，测试文件里 `indexedDB = new IDBFactory()` 重置后，ledger 内部的 `db` 句柄仍指向旧库。因此本测试必须在**单个用例内**顺序执行全部断言（如上）。不要拆成多个 it。
+注意：由于是单例，测试文件里 `indexedDB = new IDBFactory()` 重置后，ledger 内部的 `db` 句柄仍指向旧库。因此上述顺序场景用例必须在**单个用例内**串行执行全部断言（如上）。之后的用例（resetForTests 用例、Tasks 10-15 的视图测试）改用组合：先换新库（`indexedDB = new IDBFactory()`）再 `await ledger.resetForTests()`，随后 `ledger.init()` 即从全新空库开始——视图测试的 beforeEach 一律用此组合实现用例隔离。
 
 - [ ] **Step 2: 运行确认失败**
 
@@ -1627,6 +1643,18 @@ export function useLedger() {
     await putMeta(db!, state.meta)
   }
 
+  // 仅测试用：重置单例（关闭连接、清空内存态），配合测试中更换全局 indexedDB 使用
+  async function resetForTests(): Promise<void> {
+    db?.close()
+    db = null
+    initPromise = null
+    state.txs = []
+    state.categories = []
+    state.ready = false
+    state.meta = { key: 'main', lastBackupAt: 0, schemaVersion: BACKUP_SCHEMA_VERSION }
+    state.dataLossSuspected = false
+  }
+
   const backupOverdueDays: ComputedRef<number> = computed(() => {
     if (state.meta.lastBackupAt === 0) return -1
     return Math.floor((Date.now() - state.meta.lastBackupAt) / DAY_MS)
@@ -1635,7 +1663,7 @@ export function useLedger() {
   return {
     state, init, addTx, addMany, updateTx, removeTx,
     saveCategory, removeCategory, sortedCategories,
-    importBackup, exportBackup, backupOverdueDays,
+    importBackup, exportBackup, resetForTests, backupOverdueDays,
   }
 }
 ```
@@ -2009,8 +2037,10 @@ import EntryView from '../src/views/EntryView.vue'
 import { useLedger } from '../src/stores/ledger'
 
 describe('EntryView 单笔', () => {
-  beforeEach(() => {
-    indexedDB = new IDBFactory()
+  beforeEach(async () => {
+    indexedDB = new IDBFactory() // 换新库 + resetForTests 组合实现单例用例隔离（见 Task 8 注意）
+    const ledger = useLedger()
+    await ledger.resetForTests()
   })
 
   it('空金额时保存按钮禁用', async () => {
@@ -2223,8 +2253,10 @@ git commit -m "feat: 单笔记账界面"
 
 ```ts
 describe('EntryView 批量', () => {
-  beforeEach(() => {
-    indexedDB = new IDBFactory()
+  beforeEach(async () => {
+    indexedDB = new IDBFactory() // 换新库 + resetForTests 组合实现单例用例隔离（见 Task 8 注意）
+    const ledger = useLedger()
+    await ledger.resetForTests()
   })
 
   it('加行→输金额→选分类→全部保存', async () => {
@@ -2486,8 +2518,10 @@ import { useLedger } from '../src/stores/ledger'
 import { todayKey, fmtCn } from '../src/lib/date'
 
 describe('DayView', () => {
-  beforeEach(() => {
-    indexedDB = new IDBFactory()
+  beforeEach(async () => {
+    indexedDB = new IDBFactory() // 换新库 + resetForTests 组合实现单例用例隔离（见 Task 8 注意）
+    const ledger = useLedger()
+    await ledger.resetForTests()
   })
 
   it('显示当天账目与合计', async () => {
@@ -2821,8 +2855,10 @@ import { useLedger } from '../src/stores/ledger'
 import { todayKey } from '../src/lib/date'
 
 describe('CalendarView', () => {
-  beforeEach(() => {
-    indexedDB = new IDBFactory()
+  beforeEach(async () => {
+    indexedDB = new IDBFactory() // 换新库 + resetForTests 组合实现单例用例隔离（见 Task 8 注意）
+    const ledger = useLedger()
+    await ledger.resetForTests()
   })
 
   it('渲染月历 42 格与本月合计', async () => {
@@ -3073,8 +3109,10 @@ vi.mock('echarts/core', () => {
 })
 
 describe('StatsView', () => {
-  beforeEach(() => {
-    indexedDB = new IDBFactory()
+  beforeEach(async () => {
+    indexedDB = new IDBFactory() // 换新库 + resetForTests 组合实现单例用例隔离（见 Task 8 注意）
+    const ledger = useLedger()
+    await ledger.resetForTests()
   })
 
   it('三个子 tab 可切换', async () => {
@@ -3306,8 +3344,10 @@ vi.mock('echarts/core', () => ({
 }))
 
 describe('App 组装', () => {
-  beforeEach(() => {
-    indexedDB = new IDBFactory()
+  beforeEach(async () => {
+    indexedDB = new IDBFactory() // 换新库 + resetForTests 组合实现单例用例隔离（见 Task 8 注意）
+    const ledger = useLedger()
+    await ledger.resetForTests()
   })
 
   it('渲染 4 个 tab 并可切换视图', async () => {
@@ -3335,8 +3375,10 @@ describe('App 组装', () => {
 })
 
 describe('BackupPanel', () => {
-  beforeEach(() => {
-    indexedDB = new IDBFactory()
+  beforeEach(async () => {
+    indexedDB = new IDBFactory() // 换新库 + resetForTests 组合实现单例用例隔离（见 Task 8 注意）
+    const ledger = useLedger()
+    await ledger.resetForTests()
   })
 
   it('导出按钮调用导出', async () => {
