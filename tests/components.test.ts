@@ -33,7 +33,7 @@ describe('MoneyKeypad', () => {
 
 describe('CategoryGrid', () => {
   it('默认显示 8 个，点更多展开全部', async () => {
-    // 计划原文只有 1 个自定义（7 内置 + 1 = 8，不触发更多按钮）；补 1 个使总数 9 > max 8
+    // 7 内置 + 2 自定义 = 9 > max 8，才会出现「更多」格子
     const cats = [
       ...BUILTIN_EXPENSE,
       { id: 'c-x', name: '自定义', icon: '☕', color: '#000', type: 'expense' as const, isBuiltin: false },
@@ -41,9 +41,11 @@ describe('CategoryGrid', () => {
     ]
     const w = mount(CategoryGrid, { props: { type: 'expense', categories: cats, selectedId: null } })
     expect(w.findAll('.cat')).toHaveLength(9) // 8 + 更多
+    expect(w.text()).not.toContain('自定义2') // 折叠态仅见前 8 个（评审裁决补强：锁住展开行为）
     await w.find('.cat-more').trigger('click')
     expect(w.findAll('.cat')).toHaveLength(9) // 展开后 9 个分类格子（更多按钮隐藏）
-    expect(w.text()).toContain('自定义')
+    expect(w.find('.cat-more').exists()).toBe(false)
+    expect(w.text()).toContain('自定义2')
   })
   it('点击分类触发 select', async () => {
     const w = mount(CategoryGrid, { props: { type: 'expense', categories: BUILTIN_EXPENSE, selectedId: null } })
