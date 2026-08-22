@@ -4110,6 +4110,66 @@ git commit -m "feat: PWA 外壳、图标与部署文档"
 
 ---
 
+### Task 17: 最终审查数据安全与发布就绪修复
+
+**Files:**
+- Modify: `src/lib/types.ts`, `src/lib/categories.ts`, `src/lib/date.ts`, `src/lib/backup.ts`, `src/lib/db.ts`, `src/stores/ledger.ts`
+- Modify: `src/views/EntryView.vue`, `src/views/StatsView.vue`, `src/views/DayView.vue`, `src/components/SummaryBar.vue`, `src/components/BackupPanel.vue`, `src/components/TxEditor.vue`, `src/App.vue`, `src/styles/base.css`
+- Modify: `.github/workflows/deploy.yml`, `README.md`
+- Modify/Create: `tests/*.test.ts`（只增加真实行为回归，不写原始源码文本断言）
+
+**Goal:** 消除最终审查发现的数据丢失窗口和非法记录入口，并补齐可自动验证的发布就绪缺口；不得推送、发布或伪造 iPhone 真机结果。
+
+- [ ] **Step 1: RED — 数据入口、迁移与原子事务回归**
+
+先增加失败测试，至少锁定：
+
+- 严格 `isValidDateKey`：空值、溢出日期和非 `YYYY-MM-DD` 返回 false；`tsOf` 用本地年月日与本地时分秒构造，DST 环境不使用固定毫秒相加。
+- 单笔/批量日期清空后保存按钮禁用；store 的 add/addMany/update 拒绝非正整数金额、非有限 timestamp、未知分类和跨类型分类。
+- 备份解析拒绝非有限时间戳、非有限导出时间、重复交易 ID、重复分类 ID；旧 v1 分类缺少 `sortOrder` 时按文件顺序确定性补齐。
+- 覆盖导入在一个 `transactions/categories/meta` readwrite 事务中完成；故障时旧三库数据保持完整，成功后才替换响应式状态。
+- 分类删除与受影响账目归入同类型「其他」在同一个多 store 事务中完成。
+- 初始化在单个事务内补齐所有缺失内置分类，并为旧分类记录回填稳定 `sortOrder`；真实关闭/重开数据库后同频顺序不漂移。
+- 当前导出的文件以本次 `exportedAt` 作为 `lastBackupAt`；`Meta.firstUsedAt` 为旧库确定性迁移，未备份用户也会在 30 天后提醒。
+
+- [ ] **Step 2: GREEN — 最小数据层实现**
+
+- `Category` 增加持久化 `sortOrder`；内置分类使用声明顺序，自定义分类追加到同类型末尾。保持 schemaVersion 1 备份可向后读，缺失字段在解析/初始化边界规范化。
+- 在 `db.ts` 增加批量种子、原子全量替换、原子分类归并 helper；不得在事务成功前更新 Vue 响应式状态。
+- `ledger.ts` 统一验证 mutation 输入与分类类型；初始化暴露中文错误状态并允许重试；导入先完成纯校验/规范化，再确认、再执行单个原子事务。
+- 完全清除整个 IndexedDB origin 后无法由同源标记可靠区分首次安装与系统清理；保留已有“meta 仍在但账目消失”启发式，并在 README 明确备份是最终恢复手段，不伪造百分百检测能力。
+
+- [ ] **Step 3: RED/GREEN — 交互回归**
+
+- 单笔保存增加 pending guard、保存中禁用与中文失败提示；失败必须保留输入。Day/编辑、分类保存/删除与导入失败同样显示可见中文错误。
+- 批量行使用稳定 ID 与 activeRowId；删除活动行前面的行不得把键盘焦点悄悄切到另一条记录。分类被删除后，单笔和批量选择自动修复到同类型有效分类。
+- 负结余保留负号并增加负/零回归。
+- `StatsView` 接收 active 状态，首次显示后的 `nextTick` 调用 `resize()`；分类图 legend 显示金额占比，并在 canvas 外提供可读的分类/金额/百分比文本与空状态。
+- 修复选中今天仍保留 today 标记与 toast 旧计时器提前清除新提示。
+
+- [ ] **Step 4: 发布与基础无障碍修复**
+
+- Pages workflow 同时监听现有 `master` 和 README 推荐的 `main`，避免本地基线合并后不触发。
+- 应用壳消费 `--safe-top`；备份提醒关闭改为带 `aria-label` 的 button。
+- BackupPanel/TxEditor 增加 dialog、标题关联和关闭按钮 aria；file input 使用 visually-hidden 而非 `display:none`；关键日期、金额、备注控件具备可访问名称。
+- 指定支出红 `#ff3b30` / 收入绿 `#34c759` 是用户明确全局约束，本轮不擅自更改品牌色；通过正负号、文案、aria-label 避免只依赖颜色传达收支/结余。
+- iPhone Safari 添加主屏幕、冷启动离线、Blob 下载、safe-area、虚拟键盘和更新保留数据仍由用户在真实发布 URL 上逐项验收，不得以 jsdom 代替。
+
+- [ ] **Step 5: 全量验证与 Commit**
+
+Run: `npm test` → 全部 PASS。
+
+Run: `npm run build` → 成功并重新生成 `dist/sw.js`、`dist/manifest.webmanifest`。
+
+Run: `git diff --check` → 无错误；源码扫描无 `fetch`/XHR/WebSocket/beacon 用户数据网络路径。
+
+```bash
+git add src tests .github/workflows/deploy.yml README.md
+git commit -m "fix: 加固账本数据安全与发布就绪"
+```
+
+---
+
 ## 计划自审（Self-Review）
 
 - **Spec 覆盖**：方案 B 部署（Task 16）✓；收支双记录（Task 10/11）✓；金额分存储（Task 2/8）✓；高频分类排序（Task 4/8）✓；五个界面（Task 10/11/12/13/14）✓；日历本月合计（Task 13）✓；备份/恢复/30 天提醒（Task 6/15）✓；删除分类归并（Task 8/15）✓；任意日期补记（Task 10/11 日期输入）✓；空金额禁存（Task 10/12）✓；数据清理检测（Task 8/15 横幅）✓；单元测试与真机清单（各 Task + Task 16）✓；非目标未实现（预算/同步/导入/搜索/CSV 均未出现）✓
