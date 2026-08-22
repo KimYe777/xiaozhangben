@@ -4,7 +4,7 @@
 
 **Goal:** 构建「小账本」——一个 iPhone 优先、完全离线、数据只存手机本地的记账 PWA（随花随记 + 批量补记 + 日历 + 统计 + 备份恢复）。
 
-**Architecture:** Vue 3 + Vite 8 纯静态单页应用，无路由（Tab 切换用 v-show 保持各视图状态）。所有数据存本地 IndexedDB（idb 封装），应用无任何上传接口。ECharts 6 按需引入画统计图。vite-plugin-pwa 生成 Service Worker 实现离线与自动更新。核心逻辑（金额/日期/统计/备份/存储）全部纯函数化并单元测试；组件用 @vue/test-utils + jsdom 冒烟测试。base 使用相对路径 `./`，构建产物可直接部署到 Gitee/GitHub Pages 任意子路径。
+**Architecture:** Vue 3 + Vite 8 纯静态单页应用，无路由（Tab 切换用 v-show 保持各视图状态）。所有数据存本地 IndexedDB（idb 封装），应用无任何上传接口。ECharts 6 按需引入画统计图。vite-plugin-pwa 生成 Service Worker 实现离线与自动更新。核心逻辑（金额/日期/统计/备份/存储）全部纯函数化并单元测试；组件用 @vue/test-utils + jsdom 冒烟测试。base 使用相对路径 `./`，构建产物可部署到 GitHub Pages 任意仓库子路径；Gitee 仅作源码镜像（Gitee Pages 已下线）。
 
 **Tech Stack:** vue ^3.5.41 · vite ^8.2.2 · @vitejs/plugin-vue ^6.0.8 · typescript ~5.9.3 · vue-tsc ^3.3.10 · vitest ^4.1.11 · @vue/test-utils ^2.4.11 · jsdom ^30.0.1 · fake-indexeddb ^6.2.5 · echarts ^6.1.0 · idb ^8.0.3 · vite-plugin-pwa ^1.3.0 · sharp ^0.35.3 · @types/node ^22
 
@@ -3926,6 +3926,7 @@ git commit -m "feat: 分类管理、备份面板与 App 组装"
 
 **Files:**
 - Create: `scripts/gen-icons.mjs`, `public/icons/`（生成产物）, `README.md`
+- Create: `.github/workflows/deploy.yml`（GitHub Pages 自动测试、构建与发布）
 - Modify: `vite.config.ts`（加 PWA 插件）、`index.html`（加 apple-touch-icon）
 
 **Interfaces:**
@@ -4045,18 +4046,24 @@ npm run build      # 产出 dist/（纯静态）
 npm run icons      # 重新生成 PWA 图标
 ```
 
-## 部署（二选一，按国内访问速度选）
+## 部署
 
-### Gitee Pages（国内快）
-1. 在 Gitee 新建仓库（如 `xiaozhangben`）
-2. 本地：`git remote add gitee https://gitee.com/<用户名>/xiaozhangben.git && git push gitee master`
-3. 仓库页 → 服务 → Gitee Pages → 选择 master 分支 + `dist` 目录 → 启动
-4. 访问 `https://<用户名>.gitee.io/xiaozhangben/`
+### GitHub Pages（推荐）
 
-### GitHub Pages（备选）
-1. GitHub 新建仓库并 push；`npm run build` 后把 `dist` 内容推到 `gh-pages` 分支
-   （或仓库 Settings → Pages → 选 `docs/` 目录并先 `mv dist docs`）
-2. 访问 `https://<用户名>.github.io/<仓库名>/`
+仓库内置 `.github/workflows/deploy.yml`，推送到 `main` 后会依次运行测试、构建并发布 `dist/`：
+
+1. 在 GitHub 新建公开仓库并把代码推送到默认分支 `main`
+2. 仓库 Settings → Pages → Source 选择 **GitHub Actions**
+3. 打开 Actions 查看「部署 GitHub Pages」工作流；也可用 `workflow_dispatch` 手动运行
+4. 发布后访问 `https://<用户名>.github.io/<仓库名>/`
+
+官方说明：[GitHub Pages 自定义工作流](https://docs.github.com/en/pages/getting-started-with-github-pages/using-custom-workflows-with-github-pages)
+
+### Gitee（仅源码镜像）
+
+Gitee Pages 已下线，不能再承担本项目的静态站点发布。若需要国内代码镜像，可在 Gitee 新建仓库后仅推送源码；线上 PWA 仍以 GitHub Pages 为准。
+
+官方说明：[Gitee Pages 功能下线](https://gitee.com/help/articles/4136?skip_mobile=true)
 
 ## iPhone 安装与使用
 
@@ -4088,17 +4095,18 @@ npm run icons      # 重新生成 PWA 图标
 
 - [ ] **Step 7: 全量回归 + Commit**
 
-Run: `npx vitest run` → 全部 PASS；`npm run build` → 无报错。
+创建 `.github/workflows/deploy.yml`：监听 `main` 与手动触发，赋予最小 Pages 权限；build job 使用 `actions/checkout@v6`、`actions/setup-node@v6`（Node 24）、`actions/configure-pages@v5`、`actions/upload-pages-artifact@v4`，依次执行 `npm ci`、`npm test`、`npm run build`；deploy job 使用 `actions/deploy-pages@v4` 发布 `dist/`。
+
+Run: `npm test` → 全部 PASS；`npm run build` → 无报错；检查 `dist/sw.js`、`dist/manifest.webmanifest`、`dist/index.html` 与 4 个 PNG 图标均存在。
 
 ```bash
-git add vite.config.ts index.html scripts/gen-icons.mjs public/icons README.md
+git add vite.config.ts index.html scripts/gen-icons.mjs public/icons README.md .github/workflows/deploy.yml
 git commit -m "feat: PWA 外壳、图标与部署文档"
 ```
 
 - [ ] **Step 8: 部署（需要用户参与）**
 
-按 README 的 Gitee Pages 步骤执行；需要用户提供/登录 Gitee 账号。部署完成后请用户在 iPhone 上按真机走查清单逐项验证，把结果反馈给实施者。
-```
+本任务只准备可发布产物和自动化工作流，不代替用户推送或发布。需要用户登录 GitHub、创建/选择仓库并授权推送；发布完成后请用户在 iPhone 上按真机走查清单逐项验证，把结果反馈给实施者。
 
 ---
 
