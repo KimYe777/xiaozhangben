@@ -3,6 +3,7 @@ import {
   DAY_MS, dateKey, todayKey, keyToDate, addDays, monthKeyOf, yearMonthOf,
   addMonths, weekdayCn, fmtCn, monthGrid, lastNDayKeys, nowTimeOfDayMs, tsOf,
 } from '../src/lib/date'
+import * as dateLib from '../src/lib/date'
 
 describe('dateKey', () => {
   it('格式化为 YYYY-MM-DD', () => {
@@ -59,6 +60,29 @@ describe('tsOf / nowTimeOfDayMs', () => {
     const t = nowTimeOfDayMs()
     expect(t).toBeGreaterThanOrEqual(0)
     expect(t).toBeLessThan(DAY_MS)
+  })
+
+  it('DST 跳变日仍按本地时分秒构造而不是从午夜增加固定毫秒', () => {
+    const previousTz = process.env.TZ
+    process.env.TZ = 'America/New_York'
+    try {
+      const ts = tsOf('2026-03-08', 12 * 60 * 60 * 1000)
+      const local = new Date(ts)
+      expect([local.getFullYear(), local.getMonth() + 1, local.getDate(), local.getHours()])
+        .toEqual([2026, 3, 8, 12])
+    } finally {
+      process.env.TZ = previousTz
+    }
+  })
+})
+
+describe('isValidDateKey', () => {
+  it('只接受真实存在且严格为 YYYY-MM-DD 的本地日期', () => {
+    const isValidDateKey = (dateLib as { isValidDateKey?: (key: string) => boolean }).isValidDateKey
+    expect(typeof isValidDateKey).toBe('function')
+    expect(['', '2026-2-03', '2026-02-30', '2026-13-01', 'not-a-date'].map(key => isValidDateKey?.(key)))
+      .toEqual([false, false, false, false, false])
+    expect(isValidDateKey?.('2024-02-29')).toBe(true)
   })
 })
 

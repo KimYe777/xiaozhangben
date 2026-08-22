@@ -12,6 +12,8 @@ const ledger = useLedger()
 
 const selectedKey = ref(todayKey())
 const editing = ref<Tx | null>(null)
+const editorBusy = ref(false)
+const editorError = ref('')
 
 const dayTxs = computed(() => txsOfDay(ledger.state.txs, selectedKey.value))
 const totals = computed(() => totalsByType(dayTxs.value))
@@ -19,17 +21,45 @@ const totals = computed(() => totalsByType(dayTxs.value))
 function prevDay() { selectedKey.value = addDays(selectedKey.value, -1) }
 function nextDay() { selectedKey.value = addDays(selectedKey.value, 1) }
 
-async function onSave(patch: Partial<NewTxInput>) {
-  if (!editing.value) return
-  await ledger.updateTx(editing.value.id, patch)
+function openEditor(transaction: Tx) {
+  editorError.value = ''
+  editing.value = transaction
+}
+
+function closeEditor() {
+  if (editorBusy.value) return
+  editorError.value = ''
   editing.value = null
 }
 
+async function onSave(patch: Partial<NewTxInput>) {
+  if (!editing.value || editorBusy.value) return
+  editorBusy.value = true
+  editorError.value = ''
+  try {
+    await ledger.updateTx(editing.value.id, patch)
+    editing.value = null
+  } catch {
+    editorError.value = '修改失败，请重试'
+  } finally {
+    editorBusy.value = false
+  }
+}
+
 async function onDelete(id: string) {
+  if (editorBusy.value) return
   const ok = window.confirm('确定删除这笔账吗？')
   if (!ok) return
-  await ledger.removeTx(id)
-  editing.value = null
+  editorBusy.value = true
+  editorError.value = ''
+  try {
+    await ledger.removeTx(id)
+    editing.value = null
+  } catch {
+    editorError.value = '删除失败，请重试'
+  } finally {
+    editorBusy.value = false
+  }
 }
 </script>
 
@@ -42,11 +72,11 @@ async function onDelete(id: string) {
     </div>
     <SummaryBar :expense="totals.expense" :income="totals.income" />
     <div class="card day-list">
-      <TxList :txs="dayTxs" :categories="ledger.state.categories" @edit="editing = $event" />
+      <TxList :txs="dayTxs" :categories="ledger.state.categories" @edit="openEditor" />
     </div>
     <TxEditor
-      :tx="editing" :categories="ledger.state.categories"
-      @save="onSave" @delete="onDelete" @close="editing = null"
+      :tx="editing" :categories="ledger.state.categories" :busy="editorBusy" :error="editorError"
+      @save="onSave" @delete="onDelete" @close="closeEditor"
     />
   </div>
 </template>

@@ -35,7 +35,7 @@ describe('CalendarView', () => {
     const y = now.getFullYear(), m = now.getMonth(), d = now.getDate()
     await ledger.addTx({ type: 'expense', amountFen: 800, categoryId: 'e-commute', note: '地铁', timestamp: new Date(y, m, d, 8).getTime() })
     const w = mount(CalendarView)
-    const cell = w.findAll('.day-cell').find(c => c.text().trim() === String(d))
+    const cell = w.findAll('.day-cell').find(c => c.find('.day-num').text().trim() === String(d))
     await cell!.trigger('click')
     expect(w.text()).toContain('地铁')
     expect(w.text()).toContain('¥8.00')
@@ -81,5 +81,14 @@ describe('CalendarView', () => {
     await w.find('.btn-delete').trigger('click')
     await vi.waitFor(() => expect(ledger.state.txs).toHaveLength(1))
     vi.unstubAllGlobals()
+  })
+
+  it('选中今天时仍保留独立的今天标记', async () => {
+    const ledger = useLedger()
+    await ledger.init()
+    const w = mount(CalendarView)
+    const today = w.find('.day-cell.today.selected')
+    expect(today.exists()).toBe(true)
+    expect(today.find('.today-marker').text()).toBe('今天')
   })
 })

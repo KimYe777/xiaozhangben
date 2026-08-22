@@ -3,7 +3,7 @@ import type { Tx, Meta, NewTxInput } from '../src/lib/types'
 
 describe('types', () => {
   it('Meta key is fixed to main', () => {
-    const m: Meta = { key: 'main', lastBackupAt: 0, schemaVersion: 1 }
+    const m: Meta = { key: 'main', lastBackupAt: 0, firstUsedAt: 0, schemaVersion: 1 }
     expect(m.key).toBe('main')
   })
   it('NewTxInput excludes id', () => {

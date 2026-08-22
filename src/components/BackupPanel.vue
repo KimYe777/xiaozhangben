@@ -10,6 +10,7 @@ const emit = defineEmits<{ (e: 'close'): void }>()
 const ledger = useLedger()
 const error = ref('')
 const showCats = ref(false)
+const isExporting = ref(false)
 
 function lastBackupText(): string {
   return ledger.state.meta.lastBackupAt === 0
@@ -18,8 +19,16 @@ function lastBackupText(): string {
 }
 
 async function onExport() {
+  if (isExporting.value) return
   error.value = ''
-  await ledger.exportBackup()
+  isExporting.value = true
+  try {
+    await ledger.exportBackup()
+  } catch {
+    error.value = '导出失败，请重试'
+  } finally {
+    isExporting.value = false
+  }
 }
 
 async function onFile(event: Event) {
@@ -39,19 +48,19 @@ async function onFile(event: Event) {
 <template>
   <div v-if="open" class="panel">
     <div class="overlay" @click="emit('close')" />
-    <div class="sheet">
+    <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="backup-panel-title" :aria-busy="isExporting">
       <div class="sheet-head">
-        <span>设置</span>
-        <button class="sheet-close" @click="emit('close')">✕</button>
+        <span id="backup-panel-title">设置</span>
+        <button class="sheet-close" type="button" aria-label="关闭设置" @click="emit('close')">✕</button>
       </div>
       <p class="hint">账本只存在这部手机里，建议定期导出备份，防止数据丢失。</p>
       <p class="last">{{ lastBackupText() }}</p>
-      <button class="btn btn-danger btn-export" @click="onExport">导出备份</button>
+      <button class="btn btn-danger btn-export" :disabled="isExporting" @click="onExport">{{ isExporting ? '导出中…' : '导出备份' }}</button>
       <label class="btn btn-plain">
         导入备份（覆盖当前账本）
-        <input type="file" accept=".json,application/json" style="display: none" @change="onFile" />
+        <input class="visually-hidden" type="file" accept=".json,application/json" aria-label="选择账本备份文件" @change="onFile" />
       </label>
-      <p v-if="error" class="error">{{ error }}</p>
+      <p v-if="error" class="error" role="alert">{{ error }}</p>
       <button class="link btn-manage-cats" @click="showCats = true">分类管理</button>
     </div>
     <CategoryPanel :open="showCats" @close="showCats = false" />

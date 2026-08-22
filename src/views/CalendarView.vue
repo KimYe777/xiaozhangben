@@ -14,6 +14,8 @@ const today = todayKey()
 const cursorKey = ref(`${today.slice(0, 7)}-01`)
 const selectedKey = ref(today)
 const editing = ref<Tx | null>(null)
+const editorBusy = ref(false)
+const editorError = ref('')
 
 const WEEKDAYS = ['一', '二', '三', '四', '五', '六', '日']
 
@@ -47,17 +49,45 @@ function pickDay(key: string) {
   selectedKey.value = key
 }
 
-async function onSave(patch: Partial<NewTxInput>) {
-  if (!editing.value) return
-  await ledger.updateTx(editing.value.id, patch)
+function openEditor(transaction: Tx) {
+  editorError.value = ''
+  editing.value = transaction
+}
+
+function closeEditor() {
+  if (editorBusy.value) return
+  editorError.value = ''
   editing.value = null
 }
 
+async function onSave(patch: Partial<NewTxInput>) {
+  if (!editing.value || editorBusy.value) return
+  editorBusy.value = true
+  editorError.value = ''
+  try {
+    await ledger.updateTx(editing.value.id, patch)
+    editing.value = null
+  } catch {
+    editorError.value = '修改失败，请重试'
+  } finally {
+    editorBusy.value = false
+  }
+}
+
 async function onDelete(id: string) {
+  if (editorBusy.value) return
   const ok = window.confirm('确定删除这笔账吗？')
   if (!ok) return
-  await ledger.removeTx(id)
-  editing.value = null
+  editorBusy.value = true
+  editorError.value = ''
+  try {
+    await ledger.removeTx(id)
+    editing.value = null
+  } catch {
+    editorError.value = '删除失败，请重试'
+  } finally {
+    editorBusy.value = false
+  }
 }
 </script>
 
@@ -79,6 +109,7 @@ async function onDelete(id: string) {
         @click="pickDay(c.key)"
       >
         <span class="day-num">{{ c.day || '' }}</span>
+        <span v-if="c.key === today" class="today-marker visually-hidden">今天</span>
         <span class="dots">
           <i v-if="c.key && (dayTotalsMap.get(c.key)?.expense ?? 0) > 0" class="dot expense" />
           <i v-if="c.key && (dayTotalsMap.get(c.key)?.income ?? 0) > 0" class="dot income" />
@@ -93,7 +124,7 @@ async function onDelete(id: string) {
           支出 ¥{{ (dayTotals.expense / 100).toFixed(2) }} · 收入 ¥{{ (dayTotals.income / 100).toFixed(2) }}
         </span>
       </div>
-      <TxList :txs="dayTxs" :categories="ledger.state.categories" @edit="editing = $event" />
+      <TxList :txs="dayTxs" :categories="ledger.state.categories" @edit="openEditor" />
     </div>
 
     <div class="cal-month-total">
@@ -101,8 +132,8 @@ async function onDelete(id: string) {
     </div>
 
     <TxEditor
-      :tx="editing" :categories="ledger.state.categories"
-      @save="onSave" @delete="onDelete" @close="editing = null"
+      :tx="editing" :categories="ledger.state.categories" :busy="editorBusy" :error="editorError"
+      @save="onSave" @delete="onDelete" @close="closeEditor"
     />
   </div>
 </template>
@@ -128,6 +159,7 @@ async function onDelete(id: string) {
 }
 .day-cell.today .day-num { border: 2px solid var(--c-danger); color: var(--c-danger); font-weight: 600; }
 .day-cell.selected .day-num { background: var(--c-accent); color: #fff; border: none; font-weight: 600; }
+.day-cell.today.selected .day-num { box-shadow: 0 0 0 2px var(--bg-card), 0 0 0 4px var(--c-danger); }
 .dots { display: flex; gap: 2px; height: 4px; }
 .dot { width: 4px; height: 4px; border-radius: 50%; }
 .dot.expense { background: var(--c-danger); }

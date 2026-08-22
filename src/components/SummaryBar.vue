@@ -9,6 +9,11 @@ const props = withDefaults(defineProps<{
 }>(), { dark: false })
 
 const balance = computed(() => props.income - props.expense)
+const balanceText = computed(() => `${balance.value < 0 ? '-' : ''}¥${formatYuan(Math.abs(balance.value))}`)
+const balanceAriaLabel = computed(() => {
+  const state = balance.value < 0 ? '负' : balance.value > 0 ? '正' : '零'
+  return `结余为${state} ${formatYuan(Math.abs(balance.value))} 元`
+})
 </script>
 
 <template>
@@ -23,9 +28,9 @@ const balance = computed(() => props.income - props.expense)
       <div class="value income">¥{{ formatYuan(income) }}</div>
     </div>
     <div class="divider" />
-    <div class="item">
+    <div class="item" :aria-label="balanceAriaLabel">
       <div class="label">{{ dark ? '本月结余' : '结余' }}</div>
-      <div class="value" :class="balance >= 0 ? 'income' : 'danger'">¥{{ formatYuan(Math.abs(balance)) }}</div>
+      <div class="value" :class="balance >= 0 ? 'income' : 'danger'">{{ balanceText }}</div>
     </div>
   </div>
 </template>

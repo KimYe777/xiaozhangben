@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watchEffect } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, watchEffect } from 'vue'
 import * as echarts from 'echarts/core'
 import { BarChart, LineChart, PieChart } from 'echarts/charts'
 import { GridComponent, LegendComponent, TooltipComponent } from 'echarts/components'
@@ -7,15 +7,32 @@ import { CanvasRenderer } from 'echarts/renderers'
 import { backupPanelOpen, useLedger } from '../stores/ledger'
 import { categoryBreakdown, groupByDay, groupByMonth } from '../lib/stats'
 import { addMonths, lastNDayKeys, monthKeyOf, todayKey } from '../lib/date'
+import { formatYuan } from '../lib/money'
 import type { TxType } from '../lib/types'
 
 echarts.use([BarChart, LineChart, PieChart, GridComponent, TooltipComponent, LegendComponent, CanvasRenderer])
 
+const props = withDefaults(defineProps<{ active?: boolean }>(), { active: true })
 const ledger = useLedger()
 const subTab = ref<'d30' | 'monthly' | 'category'>('d30')
 const catType = ref<TxType>('expense')
 const chartEl = ref<HTMLDivElement | null>(null)
 let chart: ReturnType<typeof echarts.init> | null = null
+
+const categoryRows = computed(() => {
+  const month = todayKey().slice(0, 7)
+  const slices = categoryBreakdown(ledger.state.txs, catType.value, month)
+  const total = slices.reduce((sum, slice) => sum + slice.total, 0)
+  return slices.map(slice => {
+    const category = ledger.state.categories.find(item => item.id === slice.categoryId)
+    return {
+      name: category?.name ?? '未分类',
+      total: slice.total,
+      percentage: total > 0 ? slice.total / total * 100 : 0,
+      color: category?.color ?? '#8e8e93',
+    }
+  })
+})
 
 function shortLabel(key: string): string {
   return `${Number(key.slice(5, 7))}/${Number(key.slice(8, 10))}`
@@ -66,19 +83,22 @@ function render(): void {
     return
   }
 
-  const month = todayKey().slice(0, 7)
-  const slices = categoryBreakdown(ledger.state.txs, catType.value, month)
-  const data = slices.map(slice => {
-    const category = ledger.state.categories.find(item => item.id === slice.categoryId)
-    return {
-      name: category?.name ?? '未分类',
-      value: slice.total / 100,
-      itemStyle: { color: category?.color ?? '#8e8e93' },
-    }
-  })
+  const data = categoryRows.value.map(row => ({
+    name: row.name,
+    value: row.total / 100,
+    itemStyle: { color: row.color },
+  }))
   chart.setOption({
     tooltip: { trigger: 'item', formatter: '{b}: ¥{c} ({d}%)' },
-    legend: { bottom: 0, textStyle: { fontSize: 10 } },
+    legend: {
+      bottom: 0,
+      data: categoryRows.value.map(row => row.name),
+      textStyle: { fontSize: 10 },
+      formatter: (name: string) => {
+        const row = categoryRows.value.find(item => item.name === name)
+        return row ? `${name} ¥${formatYuan(row.total)} · ${row.percentage.toFixed(1)}%` : name
+      },
+    },
     series: [{ type: 'pie', radius: ['42%', '66%'], center: ['50%', '42%'], data, label: { show: false } }],
   }, true)
 }
@@ -91,6 +111,11 @@ onMounted(() => {
   chart = echarts.init(chartEl.value!)
   window.addEventListener('resize', onResize)
   watchEffect(render)
+  watch(() => props.active, async (active) => {
+    if (!active) return
+    await nextTick()
+    chart?.resize()
+  }, { immediate: true })
 })
 
 onBeforeUnmount(() => {
@@ -123,6 +148,21 @@ onBeforeUnmount(() => {
     </div>
 
     <div ref="chartEl" class="chart" />
+    <template v-if="subTab === 'category'">
+      <p v-if="categoryRows.length === 0" class="category-empty" role="status">
+        本月暂无{{ catType === 'expense' ? '支出' : '收入' }}记录
+      </p>
+      <ul v-else class="category-summary" aria-label="分类统计明细">
+        <li
+          v-for="row in categoryRows" :key="row.name" class="category-summary-row"
+          :aria-label="`${row.name} ¥${formatYuan(row.total)} ${row.percentage.toFixed(1)}%`"
+        >
+          <span class="category-summary-name"><i :style="{ background: row.color }" aria-hidden="true" />{{ row.name }}</span>
+          <span>¥{{ formatYuan(row.total) }}</span>
+          <span>{{ row.percentage.toFixed(1) }}%</span>
+        </li>
+      </ul>
+    </template>
   </div>
 </template>
 
@@ -138,4 +178,9 @@ onBeforeUnmount(() => {
 .cat-type-switch button.on { background: #ffe9e7; border-color: var(--c-danger); color: var(--c-danger); font-weight: 600; }
 .cat-type-switch button:last-child.on { background: #e9f9ef; border-color: var(--c-income); color: var(--c-income); }
 .chart { width: 100%; height: 340px; }
+.category-empty { color: var(--text-2); font-size: 13px; text-align: center; }
+.category-summary { display: flex; flex-direction: column; gap: 6px; list-style: none; }
+.category-summary-row { display: grid; grid-template-columns: 1fr auto auto; gap: 10px; color: var(--text-2); font-size: 12px; }
+.category-summary-name { display: flex; align-items: center; gap: 6px; color: var(--text); }
+.category-summary-name i { width: 8px; height: 8px; border-radius: 50%; }
 </style>

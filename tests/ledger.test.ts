@@ -40,7 +40,9 @@ describe('ledger', () => {
     expect(ledger.state.txs).toHaveLength(2)
 
     // 自定义分类 + 删除归并
-    await ledger.saveCategory({ id: 'c-coffee', name: '咖啡', icon: '☕', color: '#8e8e93', type: 'expense', isBuiltin: false })
+    await ledger.saveCategory({
+      id: 'c-coffee', name: '咖啡', icon: '☕', color: '#8e8e93', type: 'expense', isBuiltin: false, sortOrder: 0,
+    })
     await ledger.addTx({ type: 'expense', amountFen: 900, categoryId: 'c-coffee', note: '', timestamp: t0 + 3 })
     await ledger.removeCategory('c-coffee')
     const moved = ledger.state.txs.find(t => t.amountFen === 900)

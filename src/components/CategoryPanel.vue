@@ -9,43 +9,68 @@ const emit = defineEmits<{ (e: 'close'): void }>()
 
 const ledger = useLedger()
 const editing = ref<Category | null>(null)
+const busy = ref(false)
+const error = ref('')
 const list = computed(() => ({
   expense: ledger.state.categories.filter(category => category.type === 'expense'),
   income: ledger.state.categories.filter(category => category.type === 'income'),
 }))
 
 function openNew(type: TxType) {
-  editing.value = { id: '', name: '', icon: '📦', color: '#8e8e93', type, isBuiltin: false }
+  error.value = ''
+  editing.value = { id: '', name: '', icon: '📦', color: '#8e8e93', type, isBuiltin: false, sortOrder: 0 }
+}
+
+function openEdit(category: Category) {
+  error.value = ''
+  editing.value = { ...category }
 }
 
 async function save() {
   const category = editing.value
-  if (!category || !category.name.trim()) return
-  await ledger.saveCategory({
-    ...category,
-    id: category.id || newId(),
-    name: category.name.trim(),
-    icon: category.icon || '📦',
-  })
-  editing.value = null
+  if (!category || !category.name.trim() || busy.value) return
+  busy.value = true
+  error.value = ''
+  try {
+    await ledger.saveCategory({
+      ...category,
+      id: category.id || newId(),
+      name: category.name.trim(),
+      icon: category.icon || '📦',
+    })
+    editing.value = null
+  } catch {
+    error.value = '分类保存失败，请重试'
+  } finally {
+    busy.value = false
+  }
 }
 
 async function remove(id: string) {
+  if (busy.value) return
   const category = ledger.state.categories.find(item => item.id === id)
   if (!category || category.isBuiltin) return
   const confirmed = window.confirm(`删除分类「${category.name}」？该分类下已有账目将归入「其他」`)
   if (!confirmed) return
-  await ledger.removeCategory(id)
+  busy.value = true
+  error.value = ''
+  try {
+    await ledger.removeCategory(id)
+  } catch {
+    error.value = '分类删除失败，请重试'
+  } finally {
+    busy.value = false
+  }
 }
 </script>
 
 <template>
   <div v-if="open" class="panel">
     <div class="overlay" @click="emit('close')" />
-    <div class="sheet">
+    <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="category-panel-title" :aria-busy="busy">
       <div class="sheet-head">
-        <span>分类管理</span>
-        <button class="sheet-close" @click="emit('close')">✕</button>
+        <span id="category-panel-title">分类管理</span>
+        <button class="sheet-close" type="button" aria-label="关闭分类管理" @click="emit('close')">✕</button>
       </div>
 
       <div class="group">
@@ -54,7 +79,7 @@ async function remove(id: string) {
           <span class="dot" :style="{ background: category.color }" />
           <span class="cat-name">{{ category.icon }} {{ category.name }}</span>
           <span v-if="category.isBuiltin" class="builtin-tag">内置</span>
-          <button class="row-btn" @click="editing = { ...category }">编辑</button>
+          <button class="row-btn" @click="openEdit(category)">编辑</button>
           <button v-if="!category.isBuiltin" class="row-btn danger" @click="remove(category.id)">删除</button>
         </div>
       </div>
@@ -65,7 +90,7 @@ async function remove(id: string) {
           <span class="dot" :style="{ background: category.color }" />
           <span class="cat-name">{{ category.icon }} {{ category.name }}</span>
           <span v-if="category.isBuiltin" class="builtin-tag">内置</span>
-          <button class="row-btn" @click="editing = { ...category }">编辑</button>
+          <button class="row-btn" @click="openEdit(category)">编辑</button>
           <button v-if="!category.isBuiltin" class="row-btn danger" @click="remove(category.id)">删除</button>
         </div>
       </div>
@@ -74,14 +99,16 @@ async function remove(id: string) {
       <button class="btn btn-plain" @click="openNew('income')">＋ 新增收入分类</button>
 
       <div v-if="editing" class="editor">
-        <input v-model="editing.name" class="field" placeholder="分类名称" maxlength="8" />
-        <input v-model="editing.icon" class="field" placeholder="图标 emoji" maxlength="4" />
-        <input v-model="editing.color" type="color" class="field color" />
+        <input v-model="editing.name" class="field" aria-label="分类名称" placeholder="分类名称" maxlength="8" />
+        <input v-model="editing.icon" class="field" aria-label="分类图标" placeholder="图标 emoji" maxlength="4" />
+        <input v-model="editing.color" type="color" class="field color" aria-label="分类颜色" />
+        <p v-if="error" class="operation-error" role="alert">{{ error }}</p>
         <div class="editor-actions">
-          <button class="btn btn-plain" @click="editing = null">取消</button>
-          <button class="btn btn-danger" :disabled="!editing.name.trim()" @click="save">保存</button>
+          <button class="btn btn-plain" :disabled="busy" @click="editing = null">取消</button>
+          <button class="btn btn-danger" :disabled="!editing.name.trim() || busy" @click="save">{{ busy ? '保存中…' : '保存' }}</button>
         </div>
       </div>
+      <p v-else-if="error" class="operation-error" role="alert">{{ error }}</p>
     </div>
   </div>
 </template>

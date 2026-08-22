@@ -11,6 +11,17 @@ export function todayKey(): string {
   return dateKey(Date.now())
 }
 
+export function isValidDateKey(key: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(key)) return false
+  const [year, month, day] = key.split('-').map(Number)
+  const candidate = new Date(0)
+  candidate.setHours(0, 0, 0, 0)
+  candidate.setFullYear(year, month - 1, day)
+  return candidate.getFullYear() === year
+    && candidate.getMonth() === month - 1
+    && candidate.getDate() === day
+}
+
 export function keyToDate(key: string): Date {
   const [y, m, d] = key.split('-').map(Number)
   return new Date(y, m - 1, d)
@@ -76,5 +87,14 @@ export function nowTimeOfDayMs(): number {
 }
 
 export function tsOf(key: string, timeOfDayMs: number): number {
-  return keyToDate(key).getTime() + timeOfDayMs
+  if (!isValidDateKey(key) || !Number.isFinite(timeOfDayMs) || timeOfDayMs < 0 || timeOfDayMs >= DAY_MS) {
+    return Number.NaN
+  }
+  const hour = Math.floor(timeOfDayMs / 3_600_000)
+  const minute = Math.floor(timeOfDayMs % 3_600_000 / 60_000)
+  const second = Math.floor(timeOfDayMs % 60_000 / 1_000)
+  const millisecond = Math.floor(timeOfDayMs % 1_000)
+  const local = keyToDate(key)
+  local.setHours(hour, minute, second, millisecond)
+  return local.getTime()
 }

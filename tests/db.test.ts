@@ -8,7 +8,9 @@ import type { Tx, Category, Meta } from '../src/lib/types'
 
 const tx1: Tx = { id: 't1', type: 'expense', amountFen: 300, categoryId: 'e-food', note: '', timestamp: 1 }
 const tx2: Tx = { id: 't2', type: 'income', amountFen: 5000, categoryId: 'i-salary', note: '', timestamp: 2 }
-const cat: Category = { id: 'e-food', name: '餐饮', icon: '🍜', color: '#ff3b30', type: 'expense', isBuiltin: true }
+const cat: Category = {
+  id: 'e-food', name: '餐饮', icon: '🍜', color: '#ff3b30', type: 'expense', isBuiltin: true, sortOrder: 1,
+}
 
 beforeEach(async () => {
   indexedDB = new IDBFactory() // 每个用例重置数据库
@@ -61,7 +63,7 @@ describe('db', () => {
   it('meta 存取与清除', async () => {
     const db = await openLedger()
     expect(await loadMeta(db)).toBeUndefined()
-    const meta: Meta = { key: 'main', lastBackupAt: 123, schemaVersion: 1 }
+    const meta: Meta = { key: 'main', lastBackupAt: 123, firstUsedAt: 100, schemaVersion: 1 }
     await putMeta(db, meta)
     expect(await loadMeta(db)).toEqual(meta)
     await putTxs(db, [tx1])

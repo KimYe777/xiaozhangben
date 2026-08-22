@@ -36,8 +36,8 @@ describe('CategoryGrid', () => {
     // 7 内置 + 2 自定义 = 9 > max 8，才会出现「更多」格子
     const cats = [
       ...BUILTIN_EXPENSE,
-      { id: 'c-x', name: '自定义', icon: '☕', color: '#000', type: 'expense' as const, isBuiltin: false },
-      { id: 'c-y', name: '自定义2', icon: '🍵', color: '#000', type: 'expense' as const, isBuiltin: false },
+      { id: 'c-x', name: '自定义', icon: '☕', color: '#000', type: 'expense' as const, isBuiltin: false, sortOrder: 7 },
+      { id: 'c-y', name: '自定义2', icon: '🍵', color: '#000', type: 'expense' as const, isBuiltin: false, sortOrder: 8 },
     ]
     const w = mount(CategoryGrid, { props: { type: 'expense', categories: cats, selectedId: null } })
     expect(w.findAll('.cat')).toHaveLength(9) // 8 + 更多
@@ -66,5 +66,17 @@ describe('SummaryBar', () => {
     expect(text).toContain('¥25.50')
     expect(text).toContain('¥8,000.00')
     expect(text).toContain('结余')
+  })
+
+  it('负结余保留负号，零结余不显示负号', async () => {
+    const w = mount(SummaryBar, { props: { expense: 2550, income: 1000 } })
+    const balance = w.findAll('.item')[2]
+    expect(balance.text()).toContain('-¥15.50')
+    expect(balance.attributes('aria-label')).toBe('结余为负 15.50 元')
+
+    await w.setProps({ expense: 1000, income: 1000 })
+    expect(balance.text()).toContain('¥0.00')
+    expect(balance.text()).not.toContain('-¥')
+    expect(balance.attributes('aria-label')).toBe('结余为零 0.00 元')
   })
 })

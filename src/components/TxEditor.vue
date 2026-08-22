@@ -2,10 +2,15 @@
 import { ref, computed, watch } from 'vue'
 import type { Tx, Category, TxType, NewTxInput } from '../lib/types'
 import { amountStrToFen, formatFen } from '../lib/money'
-import { dateKey } from '../lib/date'
+import { dateKey, isValidDateKey } from '../lib/date'
 import CategoryGrid from './CategoryGrid.vue'
 
-const props = defineProps<{ tx: Tx | null; categories: Category[] }>()
+const props = withDefaults(defineProps<{
+  tx: Tx | null
+  categories: Category[]
+  busy?: boolean
+  error?: string
+}>(), { busy: false, error: '' })
 const emit = defineEmits<{
   (e: 'save', patch: Partial<NewTxInput>): void
   (e: 'delete', id: string): void
@@ -28,7 +33,10 @@ watch(() => props.tx, (tx) => {
 })
 
 const cats = computed(() => props.categories.filter(c => c.type === type.value))
-const canSave = computed(() => amountStrToFen(amountStr.value) > 0 && categoryId.value !== '' && dateKeyVal.value !== '')
+const canSave = computed(() => amountStrToFen(amountStr.value) > 0
+  && categoryId.value !== ''
+  && isValidDateKey(dateKeyVal.value)
+  && !props.busy)
 
 function switchType(next: TxType) {
   type.value = next
@@ -62,10 +70,10 @@ function save() {
 <template>
   <div v-if="tx" class="tx-editor">
     <div class="overlay" @click="emit('close')" />
-    <div class="sheet">
+    <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="tx-editor-title" :aria-busy="busy">
       <div class="sheet-head">
-        <span>编辑这笔账</span>
-        <button class="sheet-close" @click="emit('close')">✕</button>
+        <span id="tx-editor-title">编辑这笔账</span>
+        <button class="sheet-close" type="button" aria-label="关闭账目编辑" @click="emit('close')">✕</button>
       </div>
       <div class="type-switch">
         <button :class="{ on: type === 'expense' }" @click="switchType('expense')">支出</button>
@@ -73,14 +81,17 @@ function save() {
       </div>
       <div class="amount-row">
         <span class="cny">¥</span>
-        <input :value="amountStr" class="amount-input" inputmode="decimal" placeholder="0.00" @input="onAmountInput" />
+        <input :value="amountStr" class="amount-input" inputmode="decimal" aria-label="金额" placeholder="0.00" @input="onAmountInput" />
       </div>
       <CategoryGrid :type="type" :categories="cats" :selected-id="categoryId" @select="categoryId = $event" />
-      <input v-model="note" class="note-input" placeholder="备注（可选）" maxlength="50" />
-      <input v-model="dateKeyVal" type="date" class="date-input" />
+      <input v-model="note" class="note-input" aria-label="备注" placeholder="备注（可选）" maxlength="50" />
+      <input v-model="dateKeyVal" type="date" class="date-input" aria-label="记账日期" />
+      <p v-if="error" class="operation-error" role="alert">{{ error }}</p>
       <div class="sheet-actions">
-        <button class="btn-delete" @click="emit('delete', tx.id)">删除</button>
-        <button class="btn btn-save" :class="type === 'expense' ? 'btn-danger' : 'btn-income'" :disabled="!canSave" @click="save">保存</button>
+        <button class="btn-delete" :disabled="busy" @click="emit('delete', tx.id)">删除</button>
+        <button class="btn btn-save" :class="type === 'expense' ? 'btn-danger' : 'btn-income'" :disabled="!canSave" @click="save">
+          {{ busy ? '保存中…' : '保存' }}
+        </button>
       </div>
     </div>
   </div>

@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import 'fake-indexeddb/auto'
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import DayView from '../src/views/DayView.vue'
 import { useLedger } from '../src/stores/ledger'
+import * as ledgerModule from '../src/stores/ledger'
 import { todayKey, fmtCn, addDays, dateKey } from '../src/lib/date'
 
 describe('DayView', () => {
@@ -69,6 +70,25 @@ describe('DayView', () => {
     expect(w.find('.btn-save').attributes('disabled')).toBeDefined()
   })
 
+  it('编辑器提供具名对话框、关闭按钮和关键控件名称', async () => {
+    const ledger = useLedger()
+    await ledger.init()
+    const now = new Date()
+    const ts = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 9).getTime()
+    await ledger.addTx({ type: 'expense', amountFen: 300, categoryId: 'e-food', note: '', timestamp: ts })
+    const w = mount(DayView)
+    await w.find('.tx-row').trigger('click')
+
+    const dialog = w.find('.tx-editor [role="dialog"]')
+    expect(dialog.attributes('aria-modal')).toBe('true')
+    expect(dialog.attributes('aria-labelledby')).toBe('tx-editor-title')
+    expect(w.find('#tx-editor-title').text()).toBe('编辑这笔账')
+    expect(w.find('.sheet-close').attributes('aria-label')).toBe('关闭账目编辑')
+    expect(w.find('.amount-input').attributes('aria-label')).toBe('金额')
+    expect(w.find('.note-input').attributes('aria-label')).toBe('备注')
+    expect(w.find('.date-input').attributes('aria-label')).toBe('记账日期')
+  })
+
   it('删除需确认并生效', async () => {
     vi.stubGlobal('confirm', vi.fn(() => true))
     const ledger = useLedger()
@@ -80,6 +100,46 @@ describe('DayView', () => {
     await w.find('.tx-row').trigger('click')
     await w.find('.btn-delete').trigger('click')
     await vi.waitFor(() => expect(ledger.state.txs).toHaveLength(0))
+    vi.unstubAllGlobals()
+  })
+
+  it('编辑保存失败时显示中文错误并保留编辑内容', async () => {
+    const ledger = useLedger()
+    await ledger.init()
+    const now = new Date()
+    const ts = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 9).getTime()
+    await ledger.addTx({ type: 'expense', amountFen: 300, categoryId: 'e-food', note: '原备注', timestamp: ts })
+    vi.spyOn(ledger, 'updateTx').mockRejectedValueOnce(new Error('写入失败'))
+    vi.spyOn(ledgerModule, 'useLedger').mockReturnValue(ledger)
+    const w = mount(DayView)
+    await w.find('.tx-row').trigger('click')
+    await w.find('.note-input').setValue('不能丢的备注')
+    await w.find('.btn-save').trigger('click')
+    await flushPromises()
+
+    expect(w.find('.tx-editor').exists()).toBe(true)
+    expect((w.find('.note-input').element as HTMLInputElement).value).toBe('不能丢的备注')
+    expect(w.find('[role="alert"]').text()).toContain('修改失败，请重试')
+    vi.restoreAllMocks()
+  })
+
+  it('删除失败时显示中文错误且编辑器保持打开', async () => {
+    vi.stubGlobal('confirm', vi.fn(() => true))
+    const ledger = useLedger()
+    await ledger.init()
+    const now = new Date()
+    const ts = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 9).getTime()
+    await ledger.addTx({ type: 'expense', amountFen: 300, categoryId: 'e-food', note: '', timestamp: ts })
+    vi.spyOn(ledger, 'removeTx').mockRejectedValueOnce(new Error('删除失败'))
+    vi.spyOn(ledgerModule, 'useLedger').mockReturnValue(ledger)
+    const w = mount(DayView)
+    await w.find('.tx-row').trigger('click')
+    await w.find('.btn-delete').trigger('click')
+    await flushPromises()
+
+    expect(w.find('.tx-editor').exists()).toBe(true)
+    expect(w.find('[role="alert"]').text()).toContain('删除失败，请重试')
+    vi.restoreAllMocks()
     vi.unstubAllGlobals()
   })
 })

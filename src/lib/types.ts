@@ -14,10 +14,12 @@ export interface Category {
   color: string
   type: TxType
   isBuiltin: boolean
+  sortOrder: number
 }
 export interface Meta {
   key: 'main'
   lastBackupAt: number
+  firstUsedAt: number
   schemaVersion: number
 }
 export type NewTxInput = Omit<Tx, 'id'>

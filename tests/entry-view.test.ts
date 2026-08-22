@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import 'fake-indexeddb/auto'
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import EntryView from '../src/views/EntryView.vue'
 import { useLedger } from '../src/stores/ledger'
+import * as ledgerModule from '../src/stores/ledger'
 
 describe('EntryView 单笔', () => {
   beforeEach(async () => {
@@ -17,6 +18,69 @@ describe('EntryView 单笔', () => {
     await ledger.init()
     const w = mount(EntryView)
     expect(w.find('.btn-save').attributes('disabled')).toBeDefined()
+  })
+
+  it('日期清空或溢出时保存按钮禁用', async () => {
+    const ledger = useLedger()
+    await ledger.init()
+    const w = mount(EntryView)
+    await w.findAll('.key').find(key => key.text() === '5')!.trigger('click')
+    const date = w.find('.entry-top .date-input')
+    await date.setValue('')
+    expect(w.find('.btn-save').attributes('disabled')).toBeDefined()
+    await date.setValue('2026-02-30')
+    expect(w.find('.btn-save').attributes('disabled')).toBeDefined()
+  })
+
+  it('保存期间防重复提交，失败时显示中文错误并保留输入', async () => {
+    const ledger = useLedger()
+    await ledger.init()
+    let rejectSave!: (cause: Error) => void
+    const pending = new Promise<void>((_resolve, reject) => { rejectSave = reject })
+    const saveSpy = vi.spyOn(ledger, 'addTx').mockReturnValue(pending)
+    vi.spyOn(ledgerModule, 'useLedger').mockReturnValue(ledger)
+    const w = mount(EntryView)
+    await w.findAll('.key').find(key => key.text() === '5')!.trigger('click')
+    const save = w.find('.btn-save')
+    const attempts = [save.trigger('click'), save.trigger('click')]
+    await vi.waitFor(() => expect(saveSpy).toHaveBeenCalled())
+    expect(saveSpy).toHaveBeenCalledTimes(1)
+    expect(save.attributes('disabled')).toBeDefined()
+    expect(save.text()).toContain('保存中')
+
+    rejectSave(new Error('磁盘写入失败'))
+    await Promise.allSettled(attempts)
+    await flushPromises()
+    expect(w.text()).toContain('保存失败，请重试')
+    expect(w.find('.amount-display').text()).toContain('5')
+    vi.restoreAllMocks()
+  })
+
+  it('连续保存时旧计时器不会提前清除新 toast', async () => {
+    const ledger = useLedger()
+    await ledger.init()
+    vi.useFakeTimers()
+    vi.spyOn(ledger, 'addTx').mockResolvedValue()
+    vi.spyOn(ledgerModule, 'useLedger').mockReturnValue(ledger)
+    const w = mount(EntryView)
+    const five = w.findAll('.key').find(key => key.text() === '5')!
+
+    await five.trigger('click')
+    await w.find('.btn-save').trigger('click')
+    await flushPromises()
+    expect(w.find('.toast').text()).toContain('已记一笔')
+
+    await vi.advanceTimersByTimeAsync(1000)
+    await five.trigger('click')
+    await w.find('.btn-save').trigger('click')
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(600)
+    expect(w.find('.toast').text()).toContain('已记一笔')
+
+    await vi.advanceTimersByTimeAsync(900)
+    expect(w.find('.toast').exists()).toBe(false)
+    vi.useRealTimers()
+    vi.restoreAllMocks()
   })
 
   it('键盘输入金额并保存一笔', async () => {
@@ -122,6 +186,56 @@ describe('EntryView 批量', () => {
     const w = mount(EntryView)
     await w.findAll('.mode-switch button')[1].trigger('click')
     expect(w.find('.btn-save-all').attributes('disabled')).toBeDefined()
+  })
+
+  it('批量日期清空时全部保存禁用', async () => {
+    const ledger = useLedger()
+    await ledger.init()
+    const w = mount(EntryView)
+    await w.findAll('.mode-switch button')[1].trigger('click')
+    await w.find('.add-row').trigger('click')
+    await w.find('.row-amount').setValue('8')
+    await w.find('.batch-head .date-input').setValue('')
+    expect(w.find('.btn-save-all').attributes('disabled')).toBeDefined()
+  })
+
+  it('删除活动行前面的行后键盘仍修改原活动记录', async () => {
+    const ledger = useLedger()
+    await ledger.init()
+    const w = mount(EntryView)
+    await w.findAll('.mode-switch button')[1].trigger('click')
+    await w.find('.add-row').trigger('click')
+    await w.find('.add-row').trigger('click')
+    await w.find('.add-row').trigger('click')
+    await w.findAll('.row-amount')[1].trigger('focus')
+    await w.findAll('.row-del')[0].trigger('click')
+    await w.findAll('.key').find(key => key.text() === '5')!.trigger('click')
+    const remaining = w.findAll('.row-amount').map(input => (input.element as HTMLInputElement).value)
+    expect(remaining).toEqual(['5', ''])
+  })
+
+  it('分类被删除后单笔与批量选择都修复到同类型有效分类', async () => {
+    const ledger = useLedger()
+    await ledger.init()
+    await ledger.saveCategory({
+      id: 'custom-temp', name: '临时', icon: '🧪', color: '#111111', type: 'expense', isBuiltin: false, sortOrder: 0,
+    })
+    const w = mount(EntryView)
+    const customSingle = w.findAll('.single-body .cat').find(item => item.text().includes('临时'))!
+    await customSingle.trigger('click')
+
+    await w.findAll('.mode-switch button')[1].trigger('click')
+    await w.find('.add-row').trigger('click')
+    const customBatch = w.findAll('.batch-cat-grid .cat').find(item => item.text().includes('临时'))!
+    await customBatch.trigger('click')
+    await ledger.removeCategory('custom-temp')
+    await flushPromises()
+
+    await w.findAll('.mode-switch button')[0].trigger('click')
+    expect(w.find('.single-body .cat.selected').exists()).toBe(true)
+    await w.findAll('.mode-switch button')[1].trigger('click')
+    expect(w.find('.row-cat').text()).not.toContain('临时')
+    expect(w.find('.batch-cat-grid .cat.selected').exists()).toBe(true)
   })
 
   it('手输金额最多两位小数', async () => {
