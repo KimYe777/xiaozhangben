@@ -41,6 +41,19 @@ describe('CalendarView', () => {
     expect(w.text()).toContain('¥8.00')
   })
 
+  it('选中历史日期后可发起补记并携带日期', async () => {
+    const ledger = useLedger()
+    await ledger.init()
+    const w = mount(CalendarView)
+    const target = w.findAll('.day-cell').find(cell => cell.find('.day-num').text().trim() === '15')!
+    await target.trigger('click')
+    await w.find('.record-day').trigger('click')
+    const now = new Date()
+    const expected = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-15`
+    expect(w.text()).toContain('补记一笔')
+    expect(w.emitted('record')?.[0]).toEqual([expected])
+  })
+
   it('翻月更新标题与合计', async () => {
     const ledger = useLedger()
     await ledger.init()

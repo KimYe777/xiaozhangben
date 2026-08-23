@@ -16,6 +16,7 @@ const selectedKey = ref(today)
 const editing = ref<Tx | null>(null)
 const editorBusy = ref(false)
 const editorError = ref('')
+const emit = defineEmits<{ record: [dateKey: string] }>()
 
 const WEEKDAYS = ['一', '二', '三', '四', '五', '六', '日']
 
@@ -47,6 +48,10 @@ function moveMonth(n: number) {
 function pickDay(key: string) {
   if (!key) return
   selectedKey.value = key
+}
+
+function recordSelectedDay() {
+  if (selectedKey.value) emit('record', selectedKey.value)
 }
 
 function openEditor(transaction: Tx) {
@@ -120,9 +125,12 @@ async function onDelete(id: string) {
     <div class="card day-detail">
       <div class="day-detail-head">
         <span class="day-detail-title">{{ fmtCn(selectedKey) }} {{ weekdayCn(selectedKey) }}</span>
-        <span v-if="dayTxs.length > 0" class="day-detail-total">
-          支出 ¥{{ (dayTotals.expense / 100).toFixed(2) }} · 收入 ¥{{ (dayTotals.income / 100).toFixed(2) }}
-        </span>
+        <div class="day-detail-actions">
+          <span v-if="dayTxs.length > 0" class="day-detail-total">
+            支出 ¥{{ (dayTotals.expense / 100).toFixed(2) }} · 收入 ¥{{ (dayTotals.income / 100).toFixed(2) }}
+          </span>
+          <button class="record-day" @click="recordSelectedDay">＋补记一笔</button>
+        </div>
       </div>
       <TxList :txs="dayTxs" :categories="ledger.state.categories" @edit="openEditor" />
     </div>
@@ -165,9 +173,11 @@ async function onDelete(id: string) {
 .dot.expense { background: var(--c-danger); }
 .dot.income { background: var(--c-income); }
 .day-detail { padding: 10px 12px 2px; }
-.day-detail-head { display: flex; justify-content: space-between; align-items: baseline; }
+.day-detail-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.day-detail-actions { display: flex; align-items: center; gap: 8px; }
 .day-detail-title { font-size: 13px; font-weight: 700; }
 .day-detail-total { font-size: 11px; color: var(--text-2); }
+.record-day { border: none; background: none; color: var(--c-accent); font-size: 12px; font-weight: 600; padding: 2px 0; white-space: nowrap; }
 .cal-month-total {
   position: fixed; left: 14px; right: 14px; bottom: calc(64px + var(--safe-bottom)); z-index: 20;
 }
