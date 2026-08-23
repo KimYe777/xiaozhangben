@@ -10,6 +10,7 @@ import MoneyKeypad from '../components/MoneyKeypad.vue'
 import CategoryGrid from '../components/CategoryGrid.vue'
 
 const ledger = useLedger()
+const props = defineProps<{ requestedDate?: string }>()
 
 const mode = ref<'single' | 'batch'>('single')
 const type = ref<TxType>('expense')
@@ -21,6 +22,12 @@ const toast = ref('')
 let toastTimer: ReturnType<typeof setTimeout> | undefined
 const isSavingSingle = ref(false)
 const singleError = ref('')
+
+watch(() => props.requestedDate, (requestedDate) => {
+  if (!requestedDate || !isValidDateKey(requestedDate)) return
+  dateKeyVal.value = requestedDate
+  mode.value = 'single'
+}, { immediate: true })
 
 const cats = computed(() => ledger.sortedCategories(type.value))
 const canSave = computed(() => amountStrToFen(amountStr.value) > 0

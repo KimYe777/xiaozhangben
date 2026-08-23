@@ -5,6 +5,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import EntryView from '../src/views/EntryView.vue'
 import { useLedger } from '../src/stores/ledger'
 import * as ledgerModule from '../src/stores/ledger'
+import { dateKey } from '../src/lib/date'
 
 describe('EntryView 单笔', () => {
   beforeEach(async () => {
@@ -126,6 +127,23 @@ describe('EntryView 单笔', () => {
     await w.find('.type-income').trigger('click')
     const cats = w.findAll('.cat')
     expect(cats[0].text()).toContain('工资')
+  })
+
+  it('从日历补记时带入日期并可填写备注', async () => {
+    const ledger = useLedger()
+    await ledger.init()
+    const w = mount(EntryView, { props: { requestedDate: '2026-08-15' } })
+    expect((w.find('.entry-top .date-input').element as HTMLInputElement).value).toBe('2026-08-15')
+    expect(w.find('.mode-switch button.on').text()).toContain('单笔')
+    await w.find('.note-input').setValue('周末午餐')
+    await w.findAll('.key').find(key => key.text() === '8')!.trigger('click')
+    await w.find('.btn-save').trigger('click')
+    await vi.waitFor(() => expect(ledger.state.txs).toHaveLength(1))
+    expect(ledger.state.txs[0].note).toBe('周末午餐')
+    expect(dateKey(ledger.state.txs[0].timestamp)).toBe('2026-08-15')
+
+    await w.setProps({ requestedDate: '2026-08-16' })
+    expect((w.find('.entry-top .date-input').element as HTMLInputElement).value).toBe('2026-08-16')
   })
 })
 
