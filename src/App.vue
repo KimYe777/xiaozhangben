@@ -12,7 +12,13 @@ const ledger = useLedger()
 void ledger.init()
 
 const activeTab = ref('entry')
+const requestedEntryDate = ref<string | undefined>()
 const reminderDismissed = ref(false)
+
+function openEntryForDate(dateKey: string) {
+  requestedEntryDate.value = dateKey
+  activeTab.value = 'entry'
+}
 
 function openBackup() {
   activeTab.value = 'stats'
@@ -44,9 +50,9 @@ async function retryInit() {
         <button class="banner-close" aria-label="关闭备份提醒" @click="reminderDismissed = true">✕</button>
       </div>
 
-      <main v-show="activeTab === 'entry'"><EntryView /></main>
+      <main v-show="activeTab === 'entry'"><EntryView :requested-date="requestedEntryDate" /></main>
       <main v-show="activeTab === 'day'"><DayView /></main>
-      <main v-show="activeTab === 'calendar'"><CalendarView /></main>
+      <main v-show="activeTab === 'calendar'"><CalendarView @record="openEntryForDate" /></main>
       <main v-show="activeTab === 'stats'"><StatsView :active="activeTab === 'stats'" /></main>
 
       <TabBar :active="activeTab" @select="activeTab = $event" />
